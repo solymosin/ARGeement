@@ -92,6 +92,51 @@ for f in ("mutations.tsv", "ref_pairs.tsv", "summary.md", "info.json", "counts.j
     if not (out / f).exists():
         fail.append(f"missing output {f}")
 
+# --- PointFinder reference with a 5' leader (the klebsiella/rpsL.fsa situation) -------------
+# RpsL-like protein with Lys43 and Lys88; AMRFinderPlus stores the protein (true numbering), the
+# PointFinder file starts with a 12-nt leader, its entries K43T and K88R use protein numbering
+# while the file codons 43 and 88 are Thr39 and Gly84. Expected: numbering 'cds_leader:+4'
+# (not 'ecoli', not unresolved), both entries lifted onto Lys43/Lys88 of the anchor.
+rps = list("M" + "".join(rng.choice(AA) for _ in range(122)))
+rps[42], rps[87], rps[38], rps[83] = "K", "K", "T", "G"
+rps = "".join(rps)
+L = Path(tempfile.mkdtemp())
+la, lp = L / "amrfinder", L / "pointfinder" / "klebsiella"
+la.mkdir(parents=True)
+lp.mkdir(parents=True)
+# the same protein as E. coli RpsL (identical numbering in the two species, as in reality): the
+# E. coli candidate then ties with the leader and places the sites on the same bases -> one
+# answer, labelled by the structural one (cds_leader), not 'ecoli'
+(la / "AMRProt.fa").write_text(
+    f">WP_900000002.1:43:rpsL_K43T|1|1|rpsL|rpsL|mutation|2|||rpsL_mut\n{rps}\n"
+    f">WP_900000003.1:43:rpsL_K43T|1|1|rpsL|rpsL|mutation|2|||rpsL_mut\n{rps}\n")
+(la / "AMRProt-mutation.tsv").write_text(
+    "#taxgroup\taccession_version\tmutation_position\tstandard_mutation_symbol\t"
+    "reported_mutation_symbol\tclass\tsubclass\tmutated_protein_name\n"
+    "Klebsiella_pneumoniae\tWP_900000002.1\t43\trpsL_K43T\trpsL_K43T\tAMINOGLYCOSIDE\tSTREPTOMYCIN\tRpsL\n"
+    "Klebsiella_pneumoniae\tWP_900000002.1\t88\trpsL_K88R\trpsL_K88R\tAMINOGLYCOSIDE\tSTREPTOMYCIN\tRpsL\n"
+    "Escherichia\tWP_900000003.1\t43\trpsL_K43T\trpsL_K43T\tAMINOGLYCOSIDE\tSTREPTOMYCIN\tRpsL\n")
+(lp / "rpsL.fsa").write_text(">rpsL\nAGGAGCTATTTA" + "".join(CODON[x] for x in rps) + "TAA\n")
+(lp / "resistens-overview.txt").write_text(
+    "#Gene_ID\tGene_name\tCodon_pos\tRef_nuc\tRef_codon\tRes_codon\tResistance\tPMID\tMechanism\t"
+    "Notes\tRequired_mut\n"
+    "rpsL\trpsL\t43\tAAG\tK\tT\tStreptomycin\t1\t\t\t\n"
+    "rpsL\trpsL\t88\tAAG\tK\tR\tStreptomycin\t1\t\t\t\n")
+run(L / "out", amrfinder=la, pointfinder=L / "pointfinder")
+lrows = list(csv.DictReader(open(L / "out" / "mutations.tsv", newline=""), delimiter="\t"))
+for r in (x for x in lrows if x["db"] == "pointfinder"):
+    if r["ref_check"] == "ok":
+        fail.append(f"leader: file codon {r['pos']} should not check out ({r['ref_check']})")
+    if r["numbering"] != "cds_leader:+4":
+        fail.append(f"leader: numbering of {r['symbol']} is '{r['numbering']}', not cds_leader:+4")
+    if r["lift_check"] != "same_ref" or r["lifted_pos"] != r["pos"]:
+        fail.append(f"leader: {r['symbol']} lifted to {r['lifted_pos']} ({r['lift_check']})")
+lseen = defaultdict(set)
+for r in lrows:
+    lseen[(r["lifted_pos"], r["ref"], r["alt"])].add(r["db"])
+if {k for k, v in lseen.items() if len(v) == 2} != {("43", "K", "T"), ("88", "K", "R")}:
+    fail.append(f"leader: shared changes {dict(lseen)}")
+
 if b"\r\n" in (out / "mutations.tsv").read_bytes():
     fail.append("mutations.tsv has CRLF line endings")
 

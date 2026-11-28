@@ -54,6 +54,12 @@ REFSEQ = defaultdict(list)
 # (db, ref_id) -> index of the first base of the gene in a reference that carries upstream sequence
 # (PointFinder <gene>_promoter_size_<N>bp files: N bases of promoter, then the gene)
 REFORIGIN = {}
+# (db, ref_id) -> number of whole codons before the start codon of a protein-coding reference
+# whose file begins with a 5' leader (e.g. PointFinder klebsiella/rpsL.fsa: 12 nt = 4 codons).
+# PointFinder numbers codons from the first base of the file, so its entries may be meant in
+# protein numbering (start codon = 1) while the tool tests file codons.
+LEADER = {}
+START_CODONS = ("ATG", "GTG", "TTG")
 # gene-name synonyms for the comparison key (rrs/rrl: M. tuberculosis names in PointFinder;
 # grlA/grlB: S. aureus names of parC/parE)
 SYNONYMS = {"rrs": "16s", "rrl": "23s", "grla": "parc", "grlb": "pare", "ef-tu": "tufa", "tuf": "tufa"}
@@ -126,6 +132,20 @@ def longest_orfs(nt, minlen=50):
         if len(best) >= minlen:
             out.append(best)
     return out
+
+
+def cds_leader(nt, max_leader=60):
+    """Codons before the start of the CDS in a nucleotide reference that does not begin with a
+    start codon: the first in-frame start codon (within max_leader nt) from which the sequence
+    reads without a stop to its last codon. 0 if the file begins with a start codon or no such
+    start exists."""
+    nt = nt.upper()
+    if nt[:3] in START_CODONS:
+        return 0
+    for k in range(3, min(max_leader, len(nt) - 3) + 1, 3):
+        if nt[k:k + 3] in START_CODONS and "*" not in translate(nt[k:])[:-1]:
+            return k // 3
+    return 0
 
 
 def translate(nt):
@@ -469,6 +489,9 @@ def probe_pointfinder(d, info):
                     ref_id += "#cds"
                 seq = translate(nt[origin:])
                 idx = pos - 1 if pos and pos > 0 else None
+                lead = 0 if origin else cds_leader(nt)
+                if lead:
+                    LEADER[("pointfinder", ref_id)] = lead
             if seq:
                 REFSEQ[("pointfinder", ref_id)] = [seq]
                 if origin:      # the gene may be stored on the other strand / elsewhere in the file
@@ -619,8 +642,11 @@ def choose_refs(rows):
 def resolve_numbering(key, rows, seq, ecoli_seq, seq_type):
     """Which numbering do the entries of one reference use? Tested on distinct (position, ref)
     sites. Candidates: the own sequence ('own'), the own sequence shifted by k ('offset:+k',
-    only with >= 3 distinct positions), the E. coli homologue ('ecoli', positions mapped through
-    an alignment). If own and E. coli fit equally well and they differ at the tested positions,
+    only with >= 3 distinct positions), the start codon of a reference with a 5' leader
+    ('cds_leader:+k', k codons), the E. coli homologue ('ecoli', positions mapped through an
+    alignment). Tied candidates that place every site on the same base count as one (the first
+    in this order: leader, ecoli, offsets); tied candidates that disagree are listed in the label
+    ('a|b'; the first is used). If own and E. coli fit equally well and they differ at the tested positions,
     the label is 'own|ecoli' (ambiguous; own is used). Returns
     (label, function pos -> own index, n sites, n ok with own, n ok with the chosen)."""
     origin = REFORIGIN.get(key, 0)
@@ -651,17 +677,30 @@ def resolve_numbering(key, rows, seq, ecoli_seq, seq_type):
             return "own|ecoli", own, n, s_own, s_own
         return "own", own, n, s_own, s_own
     cands = []
+    # a 5' leader before the start codon: structural evidence, so tried whatever the number of
+    # sites (unlike a free offset, which needs >= 3 distinct positions)
+    lead = LEADER.get(key, 0)
+    if lead:
+        cands.append((f"cds_leader:+{lead}", (lambda kk: (lambda p: origin + p - 1 + kk))(lead)))
     if emap:
         cands.append(("ecoli", eco))
     if len({p for p, _ in sites}) >= 3:
         for k in range(-40, 41):
             if k:
                 cands.append((f"offset:{k:+d}", (lambda kk: (lambda p: origin + p - 1 + kk))(k)))
-    best = max(cands, key=lambda c: score(c[1]), default=None)    # ties: ecoli first
-    if best is not None:
-        sb = score(best[1])
+    if cands:
+        sb = max(score(f) for _, f in cands)
         if sb > s_own and sb >= 0.8 * n:
-            return best[0], best[1], n, s_own, sb
+            # ties: candidates that put every site on the same base are one answer (the first in
+            # the order above: leader, ecoli, offsets); if they disagree, the label lists them
+            tied = [(lab, f) for lab, f in cands if score(f) == sb]
+            places = {}
+            for lab, f in tied:
+                places.setdefault(tuple(f(p) for p, _ in sorted(sites)), []).append(lab)
+            first_lab, first_f = tied[0]
+            if len(places) > 1:
+                first_lab = "|".join(labs[0] for labs in places.values())
+            return first_lab, first_f, n, s_own, sb
     return ("unresolved" if s_own < 0.5 * n else "own"), own, n, s_own, s_own
 
 
@@ -993,7 +1032,8 @@ def summarise(rows, info, dbs, pair_stats=(), num_stats=()):
                       "yes" if x["turned"] else "", x["evidence"]] for x in info.get("_strand_evidence", [])]))
     md.append("\n## Numbering of the entries relative to their own reference\n")
     md.append("References whose entries do not use the plain numbering of the reference sequence "
-              "(own = position n is residue n; offset:+k = residue n+k; ecoli = positions of the "
+              "(own = position n is residue n; offset:+k = residue n+k; cds_leader:+k = the file starts k "
+              "codons before the start codon, positions count from the start codon; ecoli = positions of the "
               "E. coli homologue; own|ecoli = both fit equally, ambiguous; anchor = the positions fit the "
               "anchor reference of the gene directly; unresolved = none of these fits >= 80% of the "
               "distinct tested sites).\n")
@@ -1018,6 +1058,7 @@ def reset():
     """Clear the per-run reference tables (the alignment caches are keyed by sequence and stay)."""
     REFSEQ.clear()
     REFORIGIN.clear()
+    LEADER.clear()
 
 
 def run(out, amrfinder=None, card=None, pointfinder=None):
