@@ -217,6 +217,48 @@ for r in csv.DictReader(open(A2 / "out" / "mutations.tsv", newline=""), delimite
     if r["ref_check"] != "alt_in_ref":
         fail.append(f"alt_in_ref: {r['db']} {r['symbol']} ref_check={r['ref_check']}")
 
+# --- rRNA stored on the wrong strand (AMRFinderPlus S. pneumoniae 23S, CARD ARO:3004170) -------
+# 'E. coli' 23S as anchor; a 'Streptococcus' 23S (~10 % divergent) stored reverse-complemented,
+# with three entries whose positions fit the stored (wrong) strand. The entries must not decide
+# the strand: the alignment to E. coli turns the record, and the rows are flagged. A CARD model
+# labelled '-' whose sequence is already gene-oriented (so the label turns it the wrong way) is
+# flagged as a label contradiction.
+def mutate(sq, frac):
+    sq = list(sq)
+    for i in rng.sample(range(len(sq)), int(frac * len(sq))):
+        sq[i] = rng.choice(NT.replace(sq[i], ""))
+    return "".join(sq)
+def rcomp(sq):
+    return sq[::-1].translate(str.maketrans("ACGT", "TGCA"))
+spn = mutate(eco23, 0.10)
+stored = rcomp(spn)
+S2 = Path(tempfile.mkdtemp())
+sa, sc = S2 / "amrfinder", S2 / "card"
+sa.mkdir()
+sc.mkdir()
+spid = "NC_900003.1@23S_ribosomal_RNA@23S:1-400"
+(sa / "AMR_DNA-Escherichia.tsv").write_text(hdr + f"{eid}\t200\t23S_T200A\t23S_T200A\tX\tX\t23S\n")
+(sa / "AMR_DNA-Escherichia.fa").write_text(f">{eid}\n{eco23}\n")
+lines = "".join(f"{spid}\t{p_}\t23S_{stored[p_ - 1]}{p_}{'A' if stored[p_ - 1] != 'A' else 'C'}\t"
+                f"x\tX\tX\t23S\n" for p_ in (100, 150, 300))
+(sa / "AMR_DNA-Streptococcus_pneumoniae.tsv").write_text(hdr + lines)
+(sa / "AMR_DNA-Streptococcus_pneumoniae.fa").write_text(f">{spid}\n{stored}\n")
+(sc / "card.json").write_text(json.dumps({"_version": "9.9.9", "4": {
+    "model_type": "rRNA gene variant model", "ARO_accession": "9000004",
+    "model_name": "Streptococcus pneumoniae 23S rRNA with mutation conferring resistance to testomycin",
+    "model_sequences": {"sequence": {"1": {
+        "dna_sequence": {"sequence": mutate(eco23, 0.10), "strand": "-"},
+        "NCBI_taxonomy": {"NCBI_taxonomy_name": "Streptococcus pneumoniae"}}}},
+    "model_param": {"snp": {"param_type": "single resistance variant", "param_value": {"1": "a10g"}}}}}))
+run(S2 / "out", amrfinder=sa, card=sc)
+srows = list(csv.DictReader(open(S2 / "out" / "mutations.tsv", newline=""), delimiter="\t"))
+for r in srows:
+    want = {"amrfinder": "stored_reverse_complement", "card": "strand_label_contradicts_sequence"}.get(r["db"])
+    if r["genus"] == "Streptococcus" and want not in r["issues"]:
+        fail.append(f"strand: {r['db']} {r['symbol']} issues={r['issues']!r}")
+    if r["genus"] == "Escherichia" and r["issues"]:
+        fail.append(f"strand: E. coli flagged {r['issues']!r}")
+
 # --- ambiguous offset (the CARD Helicobacter 16S situation, on a protein) --------------------
 # Sites W50, W60, W70; the sequence has W only at 55, 65, 75 and 60, 70, 80, so the offsets +5
 # and +10 both fit all three sites on different residues. Expected: numbering 'ambiguous:...',

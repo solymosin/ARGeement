@@ -752,10 +752,11 @@ def liftover(rows, info):
         s_f = s_r = None
         if e and e != key:
             s_f, s_r = tol.score(chosen[e], fwd), tol.score(chosen[e], rc)
+        # the strand is decided from the sequence alone (16S motif, alignment to E. coli rRNA);
+        # the entries' own sites are reported (ok_stored/ok_reversed) but not used: they are
+        # what is being tested, and on a wrongly stored record they fit the wrong strand
         if m_f is not None and m_f != m_r:
             turn, why = m_r, "16S motif"
-        elif len(sites) >= 3 and max(ok_f, ok_r) >= 0.8 * len(sites) and min(ok_f, ok_r) < 0.5 * len(sites):
-            turn, why = ok_r > ok_f, "own sites"
         elif s_f is not None and s_r > 0 and s_r > 1.2 * max(s_f, 1):
             turn, why = True, "alignment to E. coli"
         else:
@@ -766,6 +767,12 @@ def liftover(rows, info):
         if turn:
             chosen[key] = rc
             flipped.append(f"{key[0]}:{key[1]}")
+            # the tool reads the other strand: the stored sequence (AMRFinderPlus, PointFinder) or
+            # the sequence turned by the model's strand label (CARD)
+            what = ("strand_label_contradicts_sequence" if key[0] == "card"
+                    else "stored_reverse_complement")
+            for r in rr:
+                add_issue(r, f"{what} ({why})")
     info["liftover.rRNA references turned around"] = flipped
     info["_strand_evidence"] = strand_ev
     numbering, num_stats = {}, []
