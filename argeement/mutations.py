@@ -1142,7 +1142,9 @@ def summarise(rows, info, dbs, pair_stats=(), num_stats=()):
         md.append("\n## Genus and species level\n")
         md.append("The same liftover with the groups formed by species instead of genus (labels reduced "
                   "to 'Genus species'; genus-only labels mapped by argeement/species_aliases.yaml). "
-                  "Pooled: species listed under `pools` compared as one; strict: kept apart. "
+                  "Species listed under `pools` are compared as one. AMRFinderPlus and PointFinder "
+                  "label their Campylobacter entries by genus only, so C. jejuni and C. coli cannot be "
+                  "separated there. "
                   "Changes / positions per database set:\n")
         combos = sorted({k for lv in sp["levels"].values() for c in lv for k in c},
                         key=lambda k: (-k.count("+"), k))
@@ -1229,6 +1231,105 @@ def mark_alt_in_ref(rows, info):
     info["reference check.alt_in_ref by database"] = dict(sorted(n.items()))
 
 
+TABLES = {
+    "mutation_references": ["ref_key", "db", "ref_id", "taxon", "genus", "species", "gene", "gene_key",
+                            "seq_type", "length", "leader_codons", "numbering", "strand_turned",
+                            "strand_evidence", "anchor", "species_anchor", "entries"],
+    "mutation_entries": ["entry_id", "ref_key", "db", "symbol", "kind", "pos", "ref", "alt", "ref_check",
+                         "numbering", "lifted_pos", "lift_check", "genus_site", "species_lifted_pos",
+                         "species_lift_check", "species_site", "extra"],
+    "mutation_sites": ["site_id", "level", "group", "gene_key", "seq_type", "anchor", "lifted_pos",
+                       "databases", "changes", "entries"],
+    "mutation_issues": ["scope", "id", "db", "type", "detail"],
+}
+
+
+def write_tables(out, rows, info):
+    """The four relational tables: references, entries (one row per entry and alternative; the
+    entry_id is the row number of mutations.tsv), lifted sites (genus and species level) and
+    issues (entry and reference level)."""
+    ref_key = lambda r: f"{r['db']}:{r['ref_id']}"
+    ids = [f"E{i:05d}" for i in range(1, len(rows) + 1)]
+    strand = {x["ref"]: x for x in info.get("_strand_evidence", [])}
+    refs = {}
+    for r in rows:
+        k = ref_key(r)
+        if k not in refs:
+            ev = strand.get(k, {})
+            refs[k] = dict(ref_key=k, db=r["db"], ref_id=r["ref_id"], taxon=r["taxon"], genus=r["genus"],
+                           species=r["species"], gene=r["gene"], gene_key=r["gene_key"],
+                           seq_type=r["seq_type"],
+                           length="/".join(str(len(x)) for x in REFSEQ.get((r["db"], r["ref_id"]), [])),
+                           leader_codons=LEADER.get((r["db"], r["ref_id"]), "") or "",
+                           numbering=r["numbering"], strand_turned="yes" if ev.get("turned") else "",
+                           strand_evidence=ev.get("evidence", ""), anchor=r["anchor"],
+                           species_anchor=r["species_anchor"], entries=0)
+        refs[k]["entries"] += 1
+    sites = {}
+
+    def site(level, group, r, pos_field, anchor_field):
+        if r[pos_field] == "":
+            return ""
+        sid = f"{level}:{group}:{r['gene_key']}:{r['seq_type']}:{r[pos_field]}"
+        x = sites.setdefault(sid, dict(site_id=sid, level=level, group=group, gene_key=r["gene_key"],
+                                       seq_type=r["seq_type"], anchor=r[anchor_field],
+                                       lifted_pos=r[pos_field], databases=set(), changes=set(), entries=0))
+        x["databases"].add(r["db"])
+        x["changes"].add(f"{r['ref']}>{r['alt']}")
+        x["entries"] += 1
+        return sid
+
+    entries, issues = [], []
+    for eid, r in zip(ids, rows):
+        entries.append(dict(entry_id=eid, ref_key=ref_key(r), db=r["db"], symbol=r["symbol"],
+                            kind=r["kind"], pos=r["pos"], ref=r["ref"], alt=r["alt"],
+                            ref_check=r["ref_check"], numbering=r["numbering"], lifted_pos=r["lifted_pos"],
+                            lift_check=r["lift_check"],
+                            genus_site=site("genus", r["genus"], r, "lifted_pos", "anchor"),
+                            species_lifted_pos=r["species_lifted_pos"],
+                            species_lift_check=r["species_lift_check"],
+                            species_site=site("species", r["species"], r, "species_lifted_pos",
+                                              "species_anchor"),
+                            extra=r["extra"]))
+        for t in [x for x in r["issues"].split("; ") if x]:
+            typ = re.split(r"[:\s(]", t, 1)[0]
+            det = t[len(typ):].lstrip(" :")
+            if det.startswith("(") and det.endswith(")"):
+                det = det[1:-1]
+            issues.append(dict(scope="entry", id=eid, db=r["db"], type=typ, detail=det))
+        if r["ref_check"] == "alt_in_ref":
+            issues.append(dict(scope="entry", id=eid, db=r["db"], type="alt_in_ref",
+                               detail=f"{r['symbol']}: the reference carries {r['alt']} at {r['pos']}"))
+        if r["lift_check"] == "ambiguous_numbering":
+            issues.append(dict(scope="entry", id=eid, db=r["db"], type="ambiguous_numbering",
+                               detail=r["numbering"]))
+    by_sym = {(r["db"], r["ref_id"], r["symbol"]): eid for eid, r in zip(ids, rows)}
+    for x in info.get("_duplicate_review", []):
+        issues.append(dict(scope="entry", id=by_sym.get((x["db"], x["ref"], x["entry"]), ""), db=x["db"],
+                           type="review_near_ecoli_number",
+                           detail=f"{x['entry']} within 2 of the E. coli number {x['ecoli']} of {x['near']}"))
+    for k, v in sorted(refs.items()):
+        if v["leader_codons"]:
+            issues.append(dict(scope="reference", id=k, db=v["db"], type="cds_leader",
+                               detail=f"{v['leader_codons']} codons before the start codon; the tool "
+                                      f"numbers codons from the first base of the file"))
+    for w in info.get("pointfinder.files whose record names another gene (not used)", []):
+        issues.append(dict(scope="reference", id=f"pointfinder:{w.split(':')[0]}", db="pointfinder",
+                           type="file_holds_other_gene", detail=w.split(": ", 1)[1] if ": " in w else w))
+    for name, data in (("mutation_references", [refs[k] for k in sorted(refs)]),
+                       ("mutation_entries", entries),
+                       ("mutation_sites", [dict(v, databases="+".join(sorted(v["databases"])),
+                                                changes=",".join(sorted(v["changes"])))
+                                           for _, v in sorted(sites.items())]),
+                       ("mutation_issues", sorted(issues, key=lambda x: (x["type"], x["db"], x["id"])))):
+        with open(out / f"{name}.tsv", "w", newline="") as fh:
+            w = csv.DictWriter(fh, fieldnames=TABLES[name], delimiter="\t", lineterminator="\n",
+                               extrasaction="ignore")
+            w.writeheader()
+            w.writerows(data)
+    return {"references": len(refs), "entries": len(entries), "sites": len(sites), "issues": len(issues)}
+
+
 def reset():
     """Clear the per-run reference tables (the alignment caches are keyed by sequence and stay)."""
     REFSEQ.clear()
@@ -1253,13 +1354,12 @@ def run(out, amrfinder=None, card=None, pointfinder=None):
         dbs.append(db)
     mark_alt_in_ref(rows, info)
     pair_stats, num_stats = liftover(rows, info)
-    # species level: pooled (primary; columns species*) and strict (counts only)
+    # species level (pooled species compared as one; columns species*)
     aliases = load_species_aliases()
     sp_rows, _ = species_liftover(rows, aliases, pooled=True)
     for r, c in zip(rows, sp_rows):
         r["species"], r["species_anchor"] = c["genus"], c["anchor"]
         r["species_lifted_pos"], r["species_lift_check"] = c["lifted_pos"], c["lift_check"]
-    strict_rows, _ = species_liftover(rows, aliases, pooled=False)
     def plain(t):
         w = [x for x in re.split(r"[\s_]+", str(t).strip()) if x]
         return " ".join([w[0][:1].upper() + w[0][1:].lower()] + [x.lower() for x in w[1:2]]) if w else ""
@@ -1269,13 +1369,11 @@ def run(out, amrfinder=None, card=None, pointfinder=None):
                         if r["taxon"] not in genus_only
                         and species_of(r["taxon"], aliases, False) != plain(r["taxon"])})
     info["_species"] = dict(
-        levels={"genus": overlap(rows), "species (pooled)": overlap(sp_rows),
-                "species (strict)": overlap(strict_rows)},
+        levels={"genus": overlap(rows), "species": overlap(sp_rows)},
         genus_only_labels={t: species_of(t, aliases, False) for t in genus_only},
         rewritten_labels=dict(rewritten),
         groups={"genus": len({(r["genus"], r["gene_key"], r["seq_type"]) for r in rows}),
-                "species (pooled)": len({(r["genus"], r["gene_key"], r["seq_type"]) for r in sp_rows}),
-                "species (strict)": len({(r["genus"], r["gene_key"], r["seq_type"]) for r in strict_rows})})
+                "species": len({(r["genus"], r["gene_key"], r["seq_type"]) for r in sp_rows})})
     with open(out / "ref_pairs.tsv", "w", newline="") as fh:
         w = csv.writer(fh, delimiter="\t", lineterminator="\n")
         cols = ("genus", "gene", "seq_type", "anchor", "ref", "len_anchor", "len_ref", "identity",
@@ -1289,7 +1387,8 @@ def run(out, amrfinder=None, card=None, pointfinder=None):
         w.writerows(rows)
     (out / "summary.md").write_text(summarise(rows, info, dbs, pair_stats, num_stats))
     (out / "info.json").write_text(json.dumps(info, indent=1, ensure_ascii=False, default=str))
-    counts = dict(databases=dbs,
+    tables = write_tables(out, rows, info)
+    counts = dict(databases=dbs, tables=tables,
                   rows={db: sum(1 for r in rows if r["db"] == db) for db in dbs},
                   references={db: len({r["ref_id"] for r in rows if r["db"] == db}) for db in dbs})
     (out / "counts.json").write_text(json.dumps(counts, indent=2))

@@ -262,8 +262,8 @@ for r in srows:
 # --- genus and species level (the Campylobacter situation) ------------------------------------
 # One GyrA-like protein and the change T86I in AMRFinderPlus (taxgroup 'Campylobacter', genus
 # only), PointFinder (directory 'campylobacter') and CARD ('Campylobacter coli'). Expected: the
-# change is shared by all three at genus level and at species level with C. jejuni/C. coli
-# pooled (the genus-only labels map to C. jejuni), but not at the strict species level.
+# change is shared by all three at genus level and at species level, where C. jejuni and C. coli
+# are pooled (the genus-only labels map to C. jejuni, CARD names C. coli).
 cj = list("M" + "".join(rng.choice(AA) for _ in range(149)))
 cj[85] = "T"
 cj = "".join(cj)
@@ -290,8 +290,8 @@ for d_ in (ga, gc, gp):
 run(G2 / "out", amrfinder=ga, card=gc, pointfinder=G2 / "pointfinder")
 lv = json.loads((G2 / "out" / "info.json").read_text())["_species"]["levels"]
 three = "amrfinder+card+pointfinder"
-got = {k: lv[k][0].get(three, 0) for k in ("genus", "species (pooled)", "species (strict)")}
-if got != {"genus": 1, "species (pooled)": 1, "species (strict)": 0}:
+got = {k: lv[k][0].get(three, 0) for k in ("genus", "species")}
+if got != {"genus": 1, "species": 1}:
     fail.append(f"species levels: three-way changes {got}")
 grows = list(csv.DictReader(open(G2 / "out" / "mutations.tsv", newline=""), delimiter="\t"))
 from argeement.mutations import load_species_aliases, species_of  # noqa: E402
@@ -331,6 +331,31 @@ for r in arows:
         fail.append(f"ambiguous: {r['symbol']} numbering={r['numbering']} lift={r['lift_check']} "
                     f"pos={r['lifted_pos']}")
 
+# --- relational tables: present, consistent, and every issue type turns up where expected ----
+def issue_types(d):
+    return {r["type"] for r in csv.DictReader(open(d / "mutation_issues.tsv", newline=""), delimiter="\t")}
+for d_, want in ((L / "out", "cds_leader"), (D / "out", "possible_ecoli_numbered_duplicate_of"),
+                 (P2 / "out", "review_near_ecoli_number"), (A2 / "out", "alt_in_ref"),
+                 (S2 / "out", "stored_reverse_complement"), (S2 / "out", "strand_label_contradicts_sequence"),
+                 (C2 / "out", "ambiguous_numbering")):
+    if want not in issue_types(d_):
+        fail.append(f"mutation_issues of {d_.parent.name}: no {want} ({sorted(issue_types(d_))})")
+ent = list(csv.DictReader(open(out / "mutation_entries.tsv", newline=""), delimiter="\t"))
+refs_t = {r["ref_key"]: r for r in csv.DictReader(open(out / "mutation_references.tsv", newline=""),
+                                                    delimiter="\t")}
+sites_t = {r["site_id"]: r for r in csv.DictReader(open(out / "mutation_sites.tsv", newline=""),
+                                                     delimiter="\t")}
+if len(ent) != len(rows) or any(e["ref_key"] not in refs_t for e in ent):
+    fail.append("mutation_entries: rows or reference keys do not match")
+if sum(int(r["entries"]) for r in refs_t.values()) != len(ent):
+    fail.append("mutation_references: entry counts do not add up")
+for e in ent:
+    for f_ in ("genus_site", "species_site"):
+        if e[f_] and e[f_] not in sites_t:
+            fail.append(f"mutation_entries: {f_} {e[f_]} not in mutation_sites")
+if {sites_t[e["genus_site"]]["databases"] for e in ent if e["genus_site"]} != {"amrfinder+card+pointfinder"}:
+    fail.append(f"mutation_sites: {sorted(v['databases'] for v in sites_t.values())}")
+
 if b"\r\n" in (out / "mutations.tsv").read_bytes():
     fail.append("mutations.tsv has CRLF line endings")
 
@@ -341,7 +366,8 @@ for seed in ("1", "2"):
                     "--pointfinder", str(T / "pointfinder"), "--out", str(T / f"seed{seed}")],
                    cwd=root, env={**os.environ, "PYTHONHASHSEED": seed}, check=True,
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-for f in ("mutations.tsv", "ref_pairs.tsv", "summary.md", "info.json", "counts.json"):
+for f in ("mutations.tsv", "ref_pairs.tsv", "summary.md", "info.json", "counts.json",
+          "mutation_references.tsv", "mutation_entries.tsv", "mutation_sites.tsv", "mutation_issues.tsv"):
     if (T / "seed1" / f).read_bytes() != (T / "seed2" / f).read_bytes():
         fail.append(f"{f} depends on the hash seed")
 
