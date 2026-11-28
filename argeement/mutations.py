@@ -758,7 +758,7 @@ def liftover(rows, info):
         anchor = pick(refs)
         if anchor is None:
             continue
-        refs = [x for x in refs if x in chosen]
+        refs = sorted(x for x in refs if x in chosen)     # sets: hash order varies between runs
         aseq, aorig = chosen[anchor], REFORIGIN.get(anchor, 0)
         maps = {anchor: None}
         for ref in refs:
@@ -1037,14 +1037,14 @@ def run(out, amrfinder=None, card=None, pointfinder=None):
         dbs.append(db)
     pair_stats, num_stats = liftover(rows, info)
     with open(out / "ref_pairs.tsv", "w", newline="") as fh:
-        w = csv.writer(fh, delimiter="\t")
+        w = csv.writer(fh, delimiter="\t", lineterminator="\n")
         cols = ("genus", "gene", "seq_type", "anchor", "ref", "len_anchor", "len_ref", "identity",
                 "coverage", "strand", "numbering")
         w.writerow(list(cols) + ["offsets"])
         for p in pair_stats:
             w.writerow([p[k] for k in cols] + [json.dumps(p["offsets"])])
     with open(out / "mutations.tsv", "w", newline="") as fh:
-        w = csv.DictWriter(fh, fieldnames=COLS, delimiter="\t")
+        w = csv.DictWriter(fh, fieldnames=COLS, delimiter="\t", lineterminator="\n")
         w.writeheader()
         w.writerows(rows)
     (out / "summary.md").write_text(summarise(rows, info, dbs, pair_stats, num_stats))

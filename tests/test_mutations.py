@@ -7,11 +7,14 @@ D87N, each in its own native format:
   CARD           card.json protein variant model with a 'single resistance variant' parameter
   PointFinder    escherichia_coli/gyrA.fsa (nucleotide) + resistens-overview.txt (codon positions)
 Expected: every entry checks out on its own reference, is lifted to the anchor without change,
-and both changes are found in all three databases.
+and both changes are found in all three databases; the outputs use LF line endings and do not
+depend on the hash seed.
 """
 import csv
 import json
+import os
 import random
+import subprocess
 import sys
 import tempfile
 from collections import defaultdict
@@ -88,6 +91,20 @@ if three != {("Escherichia", "gyra", "83", "S", "L"), ("Escherichia", "gyra", "8
 for f in ("mutations.tsv", "ref_pairs.tsv", "summary.md", "info.json", "counts.json"):
     if not (out / f).exists():
         fail.append(f"missing output {f}")
+
+if b"\r\n" in (out / "mutations.tsv").read_bytes():
+    fail.append("mutations.tsv has CRLF line endings")
+
+# determinism: the outputs must not depend on the hash seed (set order)
+root = Path(__file__).resolve().parents[1]
+for seed in ("1", "2"):
+    subprocess.run([sys.executable, "-m", "argeement", "mutations", "--amrfinder", str(a), "--card", str(c),
+                    "--pointfinder", str(T / "pointfinder"), "--out", str(T / f"seed{seed}")],
+                   cwd=root, env={**os.environ, "PYTHONHASHSEED": seed}, check=True,
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+for f in ("mutations.tsv", "ref_pairs.tsv", "summary.md", "info.json", "counts.json"):
+    if (T / "seed1" / f).read_bytes() != (T / "seed2" / f).read_bytes():
+        fail.append(f"{f} depends on the hash seed")
 
 if fail:
     print("FAIL test_mutations\n  " + "\n  ".join(fail))

@@ -95,7 +95,7 @@ rule fetch_amrfinder:
             for tg in $({{ cat {output}/taxgroup.tsv {output}/taxgroup.tab 2>/dev/null || true; }} | awk -F'\t' '$1 !~ /^#/ && $3 > 0 {{print $1}}'); do
                 curl -fsSL -o {output}/AMR_DNA-$tg.tsv "{params.url}/AMR_DNA-$tg.tsv" 2>> {log} || rm -f {output}/AMR_DNA-$tg.tsv
                 # the nucleotide references of the rRNA mutations (needed by the mutation module)
-                curl -fsSL -o {output}/AMR_DNA-$tg "{params.url}/AMR_DNA-$tg" 2>> {log} || rm -f {output}/AMR_DNA-$tg
+                curl -fsSL -o {output}/AMR_DNA-$tg.fa "{params.url}/AMR_DNA-$tg.fa" 2>> {log} || rm -f {output}/AMR_DNA-$tg.fa
             done
         fi
         test -s {output}/ReferenceGeneCatalog.txt || test -s {output}/ReferenceGeneCatalog.tsv
