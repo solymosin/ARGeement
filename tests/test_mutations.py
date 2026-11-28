@@ -165,6 +165,32 @@ if "possible_ecoli_numbered_duplicate_of:23S_T220A" not in drows.get("23S_T201A"
 if drows.get("23S_T220A", {}).get("issues"):
     fail.append(f"duplicate: T220A flagged ({drows['23S_T220A']['issues']!r})")
 
+# --- protein near-pair (the M. tuberculosis GyrA D89N / D94N situation) -----------------------
+# 'Mycobacterium' GyrA = 7 extra residues + the E. coli-like protein, so own = E. coli + 7; entries
+# D94N (= E. coli D87N) and D89N (a real neighbouring Asp). Expected: not flagged (protein), but
+# listed for review.
+mprot = list("M" + "".join(rng.choice(AA) for _ in range(6)) + prot)
+mprot[88] = "D"                                   # own residue 89
+mprot = "".join(mprot)
+P2 = Path(tempfile.mkdtemp())
+(P2 / "amrfinder").mkdir()
+(P2 / "amrfinder" / "AMRProt.fa").write_text(
+    f">WP_900000001.1:83:gyrA_S83L|1|1|gyrA|gyrA|mutation|2|||gyrA_mut\n{prot}\n"
+    f">WP_900000004.1:94:gyrA_D94N|1|1|gyrA|gyrA|mutation|2|||gyrA_mut\n{mprot}\n")
+(P2 / "amrfinder" / "AMRProt-mutation.tsv").write_text(
+    "#taxgroup\taccession_version\tmutation_position\tstandard_mutation_symbol\t"
+    "reported_mutation_symbol\tclass\tsubclass\tmutated_protein_name\n"
+    "Escherichia\tWP_900000001.1\t87\tgyrA_D87N\tgyrA_D87N\tQ\tQ\tGyrA\n"
+    "Mycobacterium\tWP_900000004.1\t94\tgyrA_D94N\tgyrA_D94N\tQ\tQ\tGyrA\n"
+    "Mycobacterium\tWP_900000004.1\t89\tgyrA_D89N\tgyrA_D89N\tQ\tQ\tGyrA\n")
+run(P2 / "out", amrfinder=P2 / "amrfinder")
+prows = list(csv.DictReader(open(P2 / "out" / "mutations.tsv", newline=""), delimiter="\t"))
+if any(r["issues"] for r in prows):
+    fail.append(f"protein near-pair flagged: {[(r['symbol'], r['issues']) for r in prows if r['issues']]}")
+rev = json.loads((P2 / "out" / "info.json").read_text()).get("_duplicate_review", [])
+if [(x["entry"], x["near"]) for x in rev] != [("gyrA_D89N", "gyrA_D94N")]:
+    fail.append(f"protein near-pair not listed for review: {rev}")
+
 # --- ambiguous offset (the CARD Helicobacter 16S situation, on a protein) --------------------
 # Sites W50, W60, W70; the sequence has W only at 55, 65, 75 and 60, 70, 80, so the offsets +5
 # and +10 both fit all three sites on different residues. Expected: numbering 'ambiguous:...',

@@ -937,8 +937,12 @@ def flag_ecoli_duplicates(by_ref, chosen, numbering, ecoli, info, min_offset=5, 
     the same reference and alternative base, y's own position differs from its E. coli
     position by at least min_offset, and x's position is within `near` of y's E. coli position.
     A single matching base is no evidence of the right position (4 letters), so such entries
-    pass the own-reference check; the pattern of the other entries is the evidence."""
-    found = []
+    pass the own-reference check; the pattern of the other entries is the evidence.
+    Flagged (issues column) on nucleotide references only. On proteins a wrong entry passes the
+    own check by chance far less often (20 letters), and neighbouring real mutations of the same
+    residue type are common (e.g. M. tuberculosis GyrA D89N and D94N), so protein matches are
+    only listed for manual review (info, summary)."""
+    found, review = [], []
     for key, rr in sorted(by_ref.items()):
         if key not in chosen or key not in numbering or rr[0]["genus"] == "Escherichia":
             continue
@@ -963,11 +967,16 @@ def flag_ecoli_duplicates(by_ref, chosen, numbering, ecoli, info, min_offset=5, 
                 if y is x or py == px or (x["ref"], x["alt"]) != (y["ref"], y["alt"]):
                     continue
                 if abs(py - ey) >= min_offset and abs(px - ey) <= near:
-                    add_issue(x, f"possible_ecoli_numbered_duplicate_of:{y['symbol']} "
-                                 f"(E. coli {ey})")
-                    found.append(f"{key[0]}:{key[1]} {x['symbol']} ~ {y['symbol']}")
+                    if x["seq_type"] == "nucleotide":
+                        add_issue(x, f"possible_ecoli_numbered_duplicate_of:{y['symbol']} "
+                                     f"(E. coli {ey})")
+                        found.append(f"{key[0]}:{key[1]} {x['symbol']} ~ {y['symbol']}")
+                    else:
+                        review.append(dict(db=key[0], ref=key[1], genus=x["genus"], gene=x["gene"],
+                                           entry=x["symbol"], near=y["symbol"], ecoli=ey))
                     break
     info["liftover.possible E. coli-numbered duplicates"] = found
+    info["_duplicate_review"] = review
 
 
 # ------------------------------------------------------------------ summary
@@ -1077,6 +1086,11 @@ def summarise(rows, info, dbs, pair_stats=(), num_stats=()):
                   if r["lift_check"] == "ambiguous_numbering")
     md.append(table(["db", "genus", "gene", "reference", "numbering", "entries"],
                     [[d, f"*{g}*", ge, ref, lab, n] for (d, g, ge, ref, lab), n in sorted(amb.items())]))
+    md.append("\nProtein entries within 2 residues of the E. coli number of another entry with the "
+              "same change (for manual review; not flagged, neighbouring real mutations are common):\n")
+    md.append(table(["db", "genus", "gene", "reference", "entry", "near", "E. coli position"],
+                    [[x["db"], f"*{x['genus']}*", x["gene"], x["ref"], x["entry"], x["near"], x["ecoli"]]
+                     for x in info.get("_duplicate_review", [])]))
     md.append("\nOther issues:\n")
     md.append(table(["db", "genus", "gene", "symbol", "issues"],
                     [[r["db"], f"*{r['genus']}*", r["gene"], r["symbol"], r["issues"]]
