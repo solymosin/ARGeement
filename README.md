@@ -52,6 +52,8 @@ overrides this, e.g. after changing a threshold).
    is assigned once: of the two search directions the alignment with fewer differences (on a tie,
    the higher bit score) is used in both directions.
 5. **Relations and clusters**: see below.
+6. **Point mutations** (`argeement mutations`, separate from the gene mapping): see
+   [Point-mutation correspondence](#point-mutation-correspondence-mutations).
 
 ## Relation types
 
@@ -93,6 +95,40 @@ do not chain together. `family_label` is the curated NCBI family: directly for A
 
 A `homolog` relation in practice means *no counterpart*; reporting the name of a distant homologue
 can be misleading.
+
+## Point-mutation correspondence (`mutations/`)
+
+Resistance-conferring point mutations of AMRFinderPlus (`AMRProt-mutation.tsv`, `AMR_DNA-*`),
+CARD (protein variant and rRNA gene variant models) and PointFinder are matched by position, not by
+name, because each database writes its positions on its own reference sequence and in its own
+numbering. For every reference the module
+
+1. checks each entry on the reference the way the tool reads it (`ref_check`; `alt_in_ref` when
+   the reference already carries the alternative);
+2. decides the orientation of rRNA references from the sequence alone (16S motif, alignment to
+   E. coli rRNA), not from the entries or a strand label;
+3. determines the numbering of the reference's entries (own, constant offset, a 5' leader before
+   the start codon, E. coli homologue numbers; tied readings that place the sites on different
+   residues are reported as ambiguous and not lifted);
+4. carries every position by alignment onto one anchor reference per gene, within each genus and
+   within each species (`argeement/species_aliases.yaml` maps genus-only labels, serovars and
+   misspellings to species).
+
+Entries of different databases that land on the same lifted position with the same change describe
+the same mutation. The findings that the sequences show about entries and references (records
+stored on the other strand, strand labels contradicting the sequence, entries that look like copies
+written with E. coli numbers, references that already carry the alternative, ambiguous numbering,
+reference files that hold another gene) are listed with each release.
+
+Output in `releases/<profile>/<run>/mutations/` and in the public export (`export/mutations/`):
+`mutation_references.tsv`, `mutation_entries.tsv`, `mutation_sites.tsv`, `mutation_issues.tsv`,
+`species_aliases.yaml` and a README describing the columns; the working files `mutations.tsv`
+(one flat table), `ref_pairs.tsv`, `summary.md` and `info.json` stay in the release. Switch the
+module off with `mutations: enabled: false` in `config.yaml`. Run it on its own with
+
+```bash
+python -m argeement mutations --amrfinder DIR --card DIR --pointfinder DIR --out OUT
+```
 
 ## NCBI hierarchy
 
@@ -187,7 +223,7 @@ protein pair) refer to each other by integer keys only, and `schema.sql` defines
 their primary and foreign keys, so the export can be loaded into SQLite as it is. The integer keys
 are valid within one release; across releases, entries are linked by `db` and `entry_id`, proteins
 by `prot_id` and families by `family_cluster`. The export also holds `manifest.json`, `README.md`
-(schema and example code) and `SHA256SUMS`. Every row of `mappings.tsv` can be reconstructed from
+(schema and example code), the point-mutation tables in `mutations/` and `SHA256SUMS`. Every row of `mappings.tsv` can be reconstructed from
 the export.
 
 ## Publication: Zenodo and GitHub Pages
@@ -245,8 +281,10 @@ One-time setup:
 
 ## Known limitations
 
-- Mutation-based determinants (gyrA, parC, 23S rRNA, …) are not mapped; they are only inventoried
-  in the report.
+- Point mutations are matched by lifted position and change. An entry whose wrong position happens
+  to carry the stated base passes the reference check (often, with four bases); such entries are
+  recognised only by the pattern of the other entries of the reference. AMRFinderPlus and
+  PointFinder label some groups by genus only, so C. jejuni and C. coli are compared as one species.
 - Sequence identity does not guarantee functional identity.
 - The comparison is at protein level; nucleotide identity is only reported for identical proteins
   (`nt_identical`).

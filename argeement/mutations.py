@@ -16,6 +16,7 @@ Output (in --out): mutations.tsv (one row per entry and alternative), ref_pairs.
 alignments), summary.md, info.json and counts.json (for the release manifest).
 """
 import csv
+import shutil
 import json
 import re
 import sys
@@ -1397,6 +1398,7 @@ def run(out, amrfinder=None, card=None, pointfinder=None):
     (out / "summary.md").write_text(summarise(rows, info, dbs, pair_stats, num_stats))
     (out / "info.json").write_text(json.dumps(info, indent=1, ensure_ascii=False, default=str))
     tables = write_tables(out, rows, info)
+    shutil.copy(SPECIES_ALIASES_FILE, out / "species_aliases.yaml")      # the table these results used
     counts = dict(databases=dbs, tables=tables,
                   rows={db: sum(1 for r in rows if r["db"] == db) for db in dbs},
                   references={db: len({r["ref_id"] for r in rows if r["db"] == db}) for db in dbs})
