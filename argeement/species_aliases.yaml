@@ -13,6 +13,12 @@ genus_labels:
   Klebsiella: Klebsiella pneumoniae
   Campylobacter: Campylobacter jejuni
 
+# genera whose labels may carry a serovar or a collective name in place of the species
+# (CARD: "Salmonella isangi", "Salmonella serovars"): a second word that is not one of the listed
+# species maps to the first of them
+valid_species:
+  Salmonella: [enterica, bongori]
+
 # misspelt species names in the sources -> correct name
 corrections:
   Neisseria meningititis: Neisseria meningitidis

@@ -82,19 +82,21 @@ def load_species_aliases(path=SPECIES_ALIASES_FILE):
     import yaml
     d = yaml.safe_load(Path(path).read_text()) or {}
     pools = {sp: name for name, members in (d.get("pools") or {}).items() for sp in members}
-    return d.get("genus_labels") or {}, d.get("corrections") or {}, pools
+    return d.get("genus_labels") or {}, d.get("corrections") or {}, pools, d.get("valid_species") or {}
 
 
 def species_of(taxon, aliases, pooled):
     """'Genus species' of a database label; a genus-only label through the alias table (else
     the genus itself); with pooled, the pool name of pooled species."""
-    genus_labels, corrections, pools = aliases
+    genus_labels, corrections, pools, valid = aliases
     w = [x for x in re.split(r"[\s_]+", str(taxon).strip()) if x]
     if not w:
         return "(unspecified)"
     g = w[0][:1].upper() + w[0][1:].lower()
     if len(w) < 2 or w[1].lower() in ("sp", "sp.", "spp", "spp."):
         sp = genus_labels.get(g, g)
+    elif g in valid and w[1].lower() not in valid[g]:
+        sp = f"{g} {valid[g][0]}"                       # serovar / collective name
     else:
         sp = f"{g} {w[1].lower()}"
     sp = corrections.get(sp, sp)
@@ -1149,6 +1151,8 @@ def summarise(rows, info, dbs, pair_stats=(), num_stats=()):
                          for k in combos] + [["groups"] + list(sp["groups"].values())]))
         md.append("\nGenus-only labels and the species they were mapped to:\n")
         md.append(table(["label", "species"], [[k, v] for k, v in sp["genus_only_labels"].items()]))
+        md.append("\nOther labels rewritten by the alias table (serovars, collective names, corrections):\n")
+        md.append(table(["label", "species"], [[k, v] for k, v in sp.get("rewritten_labels", {}).items()]))
     md.append("\n## Flagged entries\n")
     md.append("Entries of references with ambiguous numbering (tied candidates that put the sites on "
               "different bases; not lifted over):\n")
@@ -1256,12 +1260,19 @@ def run(out, amrfinder=None, card=None, pointfinder=None):
         r["species"], r["species_anchor"] = c["genus"], c["anchor"]
         r["species_lifted_pos"], r["species_lift_check"] = c["lifted_pos"], c["lift_check"]
     strict_rows, _ = species_liftover(rows, aliases, pooled=False)
+    def plain(t):
+        w = [x for x in re.split(r"[\s_]+", str(t).strip()) if x]
+        return " ".join([w[0][:1].upper() + w[0][1:].lower()] + [x.lower() for x in w[1:2]]) if w else ""
     genus_only = sorted({r["taxon"] for r in rows
                          if len([x for x in re.split(r"[\s_]+", str(r["taxon"]).strip()) if x]) < 2})
+    rewritten = sorted({(r["taxon"], species_of(r["taxon"], aliases, False)) for r in rows
+                        if r["taxon"] not in genus_only
+                        and species_of(r["taxon"], aliases, False) != plain(r["taxon"])})
     info["_species"] = dict(
         levels={"genus": overlap(rows), "species (pooled)": overlap(sp_rows),
                 "species (strict)": overlap(strict_rows)},
         genus_only_labels={t: species_of(t, aliases, False) for t in genus_only},
+        rewritten_labels=dict(rewritten),
         groups={"genus": len({(r["genus"], r["gene_key"], r["seq_type"]) for r in rows}),
                 "species (pooled)": len({(r["genus"], r["gene_key"], r["seq_type"]) for r in sp_rows}),
                 "species (strict)": len({(r["genus"], r["gene_key"], r["seq_type"]) for r in strict_rows})})

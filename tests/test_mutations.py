@@ -294,6 +294,15 @@ got = {k: lv[k][0].get(three, 0) for k in ("genus", "species (pooled)", "species
 if got != {"genus": 1, "species (pooled)": 1, "species (strict)": 0}:
     fail.append(f"species levels: three-way changes {got}")
 grows = list(csv.DictReader(open(G2 / "out" / "mutations.tsv", newline=""), delimiter="\t"))
+from argeement.mutations import load_species_aliases, species_of  # noqa: E402
+_al = load_species_aliases()
+for lab, want in (("Salmonella isangi", "Salmonella enterica"), ("Salmonella serovars", "Salmonella enterica"),
+                  ("Salmonella enterica subsp. enterica serovar Typhimurium", "Salmonella enterica"),
+                  ("Salmonella bongori", "Salmonella bongori"), ("salmonella", "Salmonella enterica"),
+                  ("Neisseria meningititis", "Neisseria meningitidis"),
+                  ("Klebsiella_pneumoniae", "Klebsiella pneumoniae")):
+    if species_of(lab, _al, False) != want:
+        fail.append(f"species_of({lab!r}) = {species_of(lab, _al, False)!r}, not {want!r}")
 if {r["species"] for r in grows} != {"Campylobacter jejuni/coli"}:
     fail.append(f"species column: {sorted({r['species'] for r in grows})}")
 
