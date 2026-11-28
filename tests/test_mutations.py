@@ -137,6 +137,59 @@ for r in lrows:
 if {k for k, v in lseen.items() if len(v) == 2} != {("43", "K", "T"), ("88", "K", "R")}:
     fail.append(f"leader: shared changes {dict(lseen)}")
 
+# --- E. coli-numbered duplicate in an rRNA list (the AMRFinderPlus S. aureus 23S situation) ----
+# 'S. aureus' 23S = 20 extra bases + the 'E. coli' 23S, so own = E. coli + 20. Entries: T220A
+# (= E. coli T200A, correct) and T201A (the E. coli number + 1: same base by construction, so it
+# passes the own check). Expected: T201A flagged as a possible duplicate of T220A, T220A not.
+NT = "ACGT"
+eco23 = list("".join(rng.choice(NT) for _ in range(400)))
+eco23[199] = eco23[180] = "T"
+eco23 = "".join(eco23)
+sau23 = "".join(rng.choice(NT) for _ in range(20)) + eco23
+D = Path(tempfile.mkdtemp())
+da = D / "amrfinder"
+da.mkdir()
+hdr = ("#accession_version@gene_name@gene_symbol:start-stop\tmutation_position\tstandard_mutation_symbol\t"
+       "reported_mutation_symbol\tclass\tsubclass\tmutated_gene_name\n")
+eid, sid = "NC_900001.1@23S_ribosomal_RNA@23S:1-400", "NC_900002.1@23S_ribosomal_RNA@23S:1-420"
+(da / "AMR_DNA-Escherichia.tsv").write_text(hdr + f"{eid}\t200\t23S_T200A\t23S_T200A\tX\tX\t23S\n")
+(da / "AMR_DNA-Escherichia.fa").write_text(f">{eid}\n{eco23}\n")
+(da / "AMR_DNA-Staphylococcus_aureus.tsv").write_text(
+    hdr + f"{sid}\t220\t23S_T220A\t23S_T220A\tX\tX\t23S\n{sid}\t201\t23S_T201A\t23S_T201A\tX\tX\t23S\n")
+(da / "AMR_DNA-Staphylococcus_aureus.fa").write_text(f">{sid}\n{sau23}\n")
+run(D / "out", amrfinder=da)
+drows = {r["symbol"]: r for r in csv.DictReader(open(D / "out" / "mutations.tsv", newline=""),
+                                                  delimiter="\t")}
+if "possible_ecoli_numbered_duplicate_of:23S_T220A" not in drows.get("23S_T201A", {}).get("issues", ""):
+    fail.append(f"duplicate: T201A not flagged ({drows.get('23S_T201A', {}).get('issues')!r})")
+if drows.get("23S_T220A", {}).get("issues"):
+    fail.append(f"duplicate: T220A flagged ({drows['23S_T220A']['issues']!r})")
+
+# --- ambiguous offset (the CARD Helicobacter 16S situation, on a protein) --------------------
+# Sites W50, W60, W70; the sequence has W only at 55, 65, 75 and 60, 70, 80, so the offsets +5
+# and +10 both fit all three sites on different residues. Expected: numbering 'ambiguous:...',
+# entries not lifted (lift_check ambiguous_numbering, empty lifted_pos).
+amb = [rng.choice(AA.replace("W", "")) for _ in range(120)]
+for i in (55, 65, 75, 60, 70, 80):
+    amb[i - 1] = "W"
+amb = "".join(amb)
+C2 = Path(tempfile.mkdtemp())
+(C2 / "card").mkdir()
+(C2 / "card" / "card.json").write_text(json.dumps({"_version": "9.9.9", "2": {
+    "model_type": "protein variant model", "ARO_accession": "9000002",
+    "model_name": "Helicobacter pylori xyzA conferring resistance to testomycin",
+    "model_sequences": {"sequence": {"1": {"protein_sequence": {"sequence": amb},
+                                           "NCBI_taxonomy": {"NCBI_taxonomy_name": "Helicobacter pylori"}}}},
+    "model_param": {"snp": {"param_type": "single resistance variant",
+                            "param_value": {"1": "W50R", "2": "W60R", "3": "W70R"}}}}}))
+run(C2 / "out", card=C2 / "card")
+arows = list(csv.DictReader(open(C2 / "out" / "mutations.tsv", newline=""), delimiter="\t"))
+for r in arows:
+    if not r["numbering"].startswith("ambiguous:") or r["lift_check"] != "ambiguous_numbering" \
+            or r["lifted_pos"]:
+        fail.append(f"ambiguous: {r['symbol']} numbering={r['numbering']} lift={r['lift_check']} "
+                    f"pos={r['lifted_pos']}")
+
 if b"\r\n" in (out / "mutations.tsv").read_bytes():
     fail.append("mutations.tsv has CRLF line endings")
 

@@ -46,7 +46,7 @@ PATTERNS = [
 ]
 COLS = ["db", "taxon", "genus", "gene", "gene_key", "seq_type", "kind", "pos", "ref", "alt",
         "symbol", "ref_id", "ref_check", "extra",
-        "numbering", "anchor", "lifted_pos", "lift_check"]
+        "numbering", "anchor", "lifted_pos", "lift_check", "issues"]
 
 
 # (db, ref_id) -> list of candidate reference sequences (protein or nucleotide, as the entries)
@@ -646,7 +646,7 @@ def resolve_numbering(key, rows, seq, ecoli_seq, seq_type):
     ('cds_leader:+k', k codons), the E. coli homologue ('ecoli', positions mapped through an
     alignment). Tied candidates that place every site on the same base count as one (the first
     in this order: leader, ecoli, offsets); tied candidates that disagree are listed in the label
-    ('a|b'; the first is used). If own and E. coli fit equally well and they differ at the tested positions,
+    ('ambiguous:a|b'): their entries are not lifted over. If own and E. coli fit equally well and they differ at the tested positions,
     the label is 'own|ecoli' (ambiguous; own is used). Returns
     (label, function pos -> own index, n sites, n ok with own, n ok with the chosen)."""
     origin = REFORIGIN.get(key, 0)
@@ -699,7 +699,7 @@ def resolve_numbering(key, rows, seq, ecoli_seq, seq_type):
                 places.setdefault(tuple(f(p) for p, _ in sorted(sites)), []).append(lab)
             first_lab, first_f = tied[0]
             if len(places) > 1:
-                first_lab = "|".join(labs[0] for labs in places.values())
+                first_lab = "ambiguous:" + "|".join(labs[0] for labs in places.values())
             return first_lab, first_f, n, s_own, sb
     return ("unresolved" if s_own < 0.5 * n else "own"), own, n, s_own, s_own
 
@@ -915,8 +915,59 @@ def liftover(rows, info):
     for r in rows:
         if r["lift_check"] == "no_ref" and r["pos"] != "":
             r["lifted_pos"], r["lift_check"] = int(r["pos"]), "nominal"
+    # references whose numbering is ambiguous (tied candidates on different bases): not lifted
+    for r in rows:
+        if r["numbering"].startswith("ambiguous:") and r["pos"] != "" and int(r["pos"]) > 0:
+            r["lifted_pos"], r["lift_check"] = "", "ambiguous_numbering"
+    info["liftover.entries with ambiguous numbering (not lifted)"] = sum(
+        r["lift_check"] == "ambiguous_numbering" for r in rows)
+    flag_ecoli_duplicates(by_ref, chosen, numbering, ecoli, info)
     info["liftover.alignments"] = n_aln
     return pair_stats, num_stats
+
+
+def add_issue(r, text):
+    r["issues"] = f"{r['issues']}; {text}" if r["issues"] else text
+
+
+def flag_ecoli_duplicates(by_ref, chosen, numbering, ecoli, info, min_offset=5, near=2):
+    """Entries that look like a duplicate of another entry of the same reference, written with
+    the E. coli number instead of the own one (AMRFinderPlus S. aureus 23S: T2501A beside
+    T2528A = E. coli T2500A). Entry x is flagged if another entry y of the same reference has
+    the same reference and alternative base, y's own position differs from its E. coli
+    position by at least min_offset, and x's position is within `near` of y's E. coli position.
+    A single matching base is no evidence of the right position (4 letters), so such entries
+    pass the own-reference check; the pattern of the other entries is the evidence."""
+    found = []
+    for key, rr in sorted(by_ref.items()):
+        if key not in chosen or key not in numbering or rr[0]["genus"] == "Escherichia":
+            continue
+        e = ecoli.get((rr[0]["gene_key"], rr[0]["seq_type"]))
+        if not e or e == key:
+            continue
+        res = align_map(chosen[key], chosen[e], rr[0]["seq_type"])     # E. coli index -> own index
+        if not res or res[2] < 0.5:
+            continue
+        to_ecoli = {o: ec for ec, o in res[0].items()}
+        f = numbering[key][1]
+        ents = []
+        for r in rr:
+            if r["pos"] == "" or int(r["pos"]) <= 0 or not r["ref"].isalpha() or len(r["ref"]) != 1:
+                continue
+            i = f(int(r["pos"]))
+            if i is None or i not in to_ecoli:
+                continue
+            ents.append((r, int(r["pos"]), to_ecoli[i] + 1))
+        for x, px, _ in ents:
+            for y, py, ey in ents:
+                if y is x or py == px or (x["ref"], x["alt"]) != (y["ref"], y["alt"]):
+                    continue
+                if abs(py - ey) >= min_offset and abs(px - ey) <= near:
+                    add_issue(x, f"possible_ecoli_numbered_duplicate_of:{y['symbol']} "
+                                 f"(E. coli {ey})")
+                    found.append(f"{key[0]}:{key[1]} {x['symbol']} ~ {y['symbol']}")
+                    break
+    info["liftover.possible E. coli-numbered duplicates"] = found
 
 
 # ------------------------------------------------------------------ summary
@@ -1019,6 +1070,17 @@ def summarise(rows, info, dbs, pair_stats=(), num_stats=()):
                       + [before, after])
     md.append("\nGenes where liftover changed the number of positions shared by all listed databases:\n")
     md.append(table(["genus", "gene", "type"] + dbs + ["shared before", "shared after"], rr))
+    md.append("\n## Flagged entries\n")
+    md.append("Entries of references with ambiguous numbering (tied candidates that put the sites on "
+              "different bases; not lifted over):\n")
+    amb = Counter((r["db"], r["genus"], r["gene"], r["ref_id"], r["numbering"]) for r in rows
+                  if r["lift_check"] == "ambiguous_numbering")
+    md.append(table(["db", "genus", "gene", "reference", "numbering", "entries"],
+                    [[d, f"*{g}*", ge, ref, lab, n] for (d, g, ge, ref, lab), n in sorted(amb.items())]))
+    md.append("\nOther issues:\n")
+    md.append(table(["db", "genus", "gene", "symbol", "issues"],
+                    [[r["db"], f"*{r['genus']}*", r["gene"], r["symbol"], r["issues"]]
+                     for r in rows if r["issues"]]))
     md.append("\n## rRNA strand evidence\n")
     md.append("Per rRNA reference: own sites fitting the stored / reversed sequence, the 16S 515F "
               "motif, tolerant alignment score against the E. coli rRNA, and the decision.\n")
