@@ -191,6 +191,32 @@ rev = json.loads((P2 / "out" / "info.json").read_text()).get("_duplicate_review"
 if [(x["entry"], x["near"]) for x in rev] != [("gyrA_D89N", "gyrA_D94N")]:
     fail.append(f"protein near-pair not listed for review: {rev}")
 
+# --- reference already carries the alternative (the CARD ARO:3004836 / ARO:3004163 situation) --
+# CARD protein model with W at 30 and an entry R30W; PointFinder gene whose codon 40 is TGG (W)
+# and an entry R40W. Expected: ref_check 'alt_in_ref' in both databases.
+aw = list("M" + "".join(rng.choice(AA.replace("W", "")) for _ in range(79)))
+aw[29], aw[39] = "W", "W"
+aw = "".join(aw)
+A2 = Path(tempfile.mkdtemp())
+(A2 / "card").mkdir()
+(A2 / "pointfinder" / "helicobacter_pylori").mkdir(parents=True)
+(A2 / "card" / "card.json").write_text(json.dumps({"_version": "9.9.9", "3": {
+    "model_type": "protein variant model", "ARO_accession": "9000003",
+    "model_name": "Helicobacter pylori abcA conferring resistance to testomycin",
+    "model_sequences": {"sequence": {"1": {"protein_sequence": {"sequence": aw},
+                                           "NCBI_taxonomy": {"NCBI_taxonomy_name": "Helicobacter pylori"}}}},
+    "model_param": {"snp": {"param_type": "single resistance variant", "param_value": {"1": "R30W"}}}}}))
+(A2 / "pointfinder" / "helicobacter_pylori" / "abcA.fsa").write_text(
+    ">abcA\n" + "".join(CODON[x] for x in aw) + "TAA\n")
+(A2 / "pointfinder" / "helicobacter_pylori" / "resistens-overview.txt").write_text(
+    "#Gene_ID\tGene_name\tCodon_pos\tRef_nuc\tRef_codon\tRes_codon\tResistance\tPMID\tMechanism\t"
+    "Notes\tRequired_mut\n"
+    "abcA\tabcA\t40\tCGT\tR\tW\tTestomycin\t1\t\t\t\n")
+run(A2 / "out", card=A2 / "card", pointfinder=A2 / "pointfinder")
+for r in csv.DictReader(open(A2 / "out" / "mutations.tsv", newline=""), delimiter="\t"):
+    if r["ref_check"] != "alt_in_ref":
+        fail.append(f"alt_in_ref: {r['db']} {r['symbol']} ref_check={r['ref_check']}")
+
 # --- ambiguous offset (the CARD Helicobacter 16S situation, on a protein) --------------------
 # Sites W50, W60, W70; the sequence has W only at 55, 65, 75 and 60, 70, 80, so the offsets +5
 # and +10 both fit all three sites on different residues. Expected: numbering 'ambiguous:...',

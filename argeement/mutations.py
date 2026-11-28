@@ -1086,6 +1086,15 @@ def summarise(rows, info, dbs, pair_stats=(), num_stats=()):
                   if r["lift_check"] == "ambiguous_numbering")
     md.append(table(["db", "genus", "gene", "reference", "numbering", "entries"],
                     [[d, f"*{g}*", ge, ref, lab, n] for (d, g, ge, ref, lab), n in sorted(amb.items())]))
+    md.append("\nReferences that already carry the listed alternative at the stated position "
+              "(ref_check alt_in_ref; a tool reading the raw coordinate calls wild type mutant or "
+              "never sees the change):\n")
+    ain = defaultdict(list)
+    for r in rows:
+        if r["ref_check"] == "alt_in_ref":
+            ain[(r["db"], r["genus"], r["gene"], r["ref_id"])].append(r["symbol"])
+    md.append(table(["db", "genus", "gene", "reference", "entries"],
+                    [[d, f"*{g}*", ge, ref, ", ".join(v)] for (d, g, ge, ref), v in sorted(ain.items())]))
     md.append("\nProtein entries within 2 residues of the E. coli number of another entry with the "
               "same change (for manual review; not flagged, neighbouring real mutations are common):\n")
     md.append(table(["db", "genus", "gene", "reference", "entry", "near", "E. coli position"],
@@ -1130,6 +1139,22 @@ def summarise(rows, info, dbs, pair_stats=(), num_stats=()):
     return "\n".join(md) + "\n"
 
 
+def mark_alt_in_ref(rows, info):
+    """'alt_in_ref': the own reference already carries the listed alternative at the stated
+    position (the 'mismatch:<found>' of the reference check equals the alternative). A tool that
+    reads the raw reference coordinate then calls every wild-type genome mutant (CARD/RGI) or
+    never sees the change (PointFinder, which reports differences from its reference).
+    AMRFinderPlus protein entries get the same label in their own check (several candidates)."""
+    n = Counter()
+    for r in rows:
+        alt, ref = r["alt"], r["ref"]
+        if (r["ref_check"].startswith("mismatch:") and alt.isalpha() and ref.isalpha()
+                and len(alt) == len(ref) and r["ref_check"].split(":", 1)[1] == alt):
+            r["ref_check"] = "alt_in_ref"
+            n[r["db"]] += 1
+    info["reference check.alt_in_ref by database"] = dict(sorted(n.items()))
+
+
 def reset():
     """Clear the per-run reference tables (the alignment caches are keyed by sequence and stay)."""
     REFSEQ.clear()
@@ -1152,6 +1177,7 @@ def run(out, amrfinder=None, card=None, pointfinder=None):
         print(f"{db}: {len(got)} rows", file=sys.stderr)
         rows += got
         dbs.append(db)
+    mark_alt_in_ref(rows, info)
     pair_stats, num_stats = liftover(rows, info)
     with open(out / "ref_pairs.tsv", "w", newline="") as fh:
         w = csv.writer(fh, delimiter="\t", lineterminator="\n")
