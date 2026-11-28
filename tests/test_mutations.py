@@ -122,9 +122,17 @@ lp.mkdir(parents=True)
     "Notes\tRequired_mut\n"
     "rpsL\trpsL\t43\tAAG\tK\tT\tStreptomycin\t1\t\t\t\n"
     "rpsL\trpsL\t88\tAAG\tK\tR\tStreptomycin\t1\t\t\t\n")
+# second PointFinder gene: 2-codon leader, but its entry uses the file numbering (file codon 32 =
+# residue 30 of the CDS), as the tool does -> informational, not a defect
+gyb = list("M" + "".join(rng.choice(AA) for _ in range(59)))
+gyb[29] = "E"
+gyb = "".join(gyb)
+(lp / "gyrB.fsa").write_text(">gyrB\nAGTAAA" + "".join(CODON[x] for x in gyb) + "TAA\n")
+with open(lp / "resistens-overview.txt", "a") as fh:
+    fh.write("gyrB\tgyrB\t32\tGAA\tE\tK\tTestomycin\t1\t\t\t\n")
 run(L / "out", amrfinder=la, pointfinder=L / "pointfinder")
 lrows = list(csv.DictReader(open(L / "out" / "mutations.tsv", newline=""), delimiter="\t"))
-for r in (x for x in lrows if x["db"] == "pointfinder"):
+for r in (x for x in lrows if x["db"] == "pointfinder" and x["gene_key"] == "rpsl"):
     if r["ref_check"] == "ok":
         fail.append(f"leader: file codon {r['pos']} should not check out ({r['ref_check']})")
     if r["numbering"] != "cds_leader:+4":
@@ -334,6 +342,12 @@ for r in arows:
 # --- relational tables: present, consistent, and every issue type turns up where expected ----
 def issue_types(d):
     return {r["type"] for r in csv.DictReader(open(d / "mutation_issues.tsv", newline=""), delimiter="\t")}
+# a file that starts before the start codon but whose entries use the file numbering: informational
+lead_types = {r["id"]: r["type"] for r in csv.DictReader(open(L / "out" / "mutation_issues.tsv", newline=""),
+                                                         delimiter="\t") if r["scope"] == "reference"}
+if lead_types.get("pointfinder:klebsiella/rpsL") != "cds_leader" or \
+        lead_types.get("pointfinder:klebsiella/gyrB") != "file_starts_before_start_codon":
+    fail.append(f"leader issue type: {lead_types}")
 for d_, want in ((L / "out", "cds_leader"), (D / "out", "possible_ecoli_numbered_duplicate_of"),
                  (P2 / "out", "review_near_ecoli_number"), (A2 / "out", "alt_in_ref"),
                  (S2 / "out", "stored_reverse_complement"), (S2 / "out", "strand_label_contradicts_sequence"),

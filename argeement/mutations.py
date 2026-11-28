@@ -1309,10 +1309,19 @@ def write_tables(out, rows, info):
                            type="review_near_ecoli_number",
                            detail=f"{x['entry']} within 2 of the E. coli number {x['ecoli']} of {x['near']}"))
     for k, v in sorted(refs.items()):
-        if v["leader_codons"]:
+        if v["leader_codons"] and v["numbering"].startswith("cds_leader"):
+            # the entries use protein numbering, the tool tests file codons: wrong site
             issues.append(dict(scope="reference", id=k, db=v["db"], type="cds_leader",
-                               detail=f"{v['leader_codons']} codons before the start codon; the tool "
-                                      f"numbers codons from the first base of the file"))
+                               detail=f"{v['leader_codons']} codons before the start codon; the entries "
+                                      f"use protein numbering, the tool numbers codons from the first "
+                                      f"base of the file"))
+        elif v["leader_codons"]:
+            # the entries follow the file's numbering, as the tool does: consistent, informational
+            issues.append(dict(scope="reference", id=k, db=v["db"], type="file_starts_before_start_codon",
+                               detail=f"first in-frame start codon {v['leader_codons']} codons in; the "
+                                      f"entries follow the file's numbering, as the tool does (the "
+                                      f"start codon found may be an internal Met if the file begins "
+                                      f"inside the gene)"))
     for w in info.get("pointfinder.files whose record names another gene (not used)", []):
         issues.append(dict(scope="reference", id=f"pointfinder:{w.split(':')[0]}", db="pointfinder",
                            type="file_holds_other_gene", detail=w.split(": ", 1)[1] if ": " in w else w))
