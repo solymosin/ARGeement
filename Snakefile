@@ -75,8 +75,15 @@ rule fetch_amrfinder:
         for f in {params.files}; do
             if [ -n "{params.local}" ]; then
                 if [ -e "{params.local}/$f" ]; then cp "{params.local}/$f" {output}/; fi
-                for d in "{params.local}"/AMR_DNA-*.tsv "{params.local}"/AMR_DNA-*.tab; do
-                    if [ -e "$d" ]; then cp "$d" {output}/; fi
+                # rRNA mutation tables and their nucleotide references (FASTA without extension
+                # or .fa/.fasta); BLAST index files (.n*) are skipped
+                for d in "{params.local}"/AMR_DNA-*; do
+                    [ -f "$d" ] || continue
+                    case "$d" in
+                        *.tsv|*.tab|*.fa|*.fasta) cp "$d" {output}/ ;;
+                        *.*) ;;
+                        *) cp "$d" {output}/ ;;
+                    esac
                 done
             else
                 curl -fsSL -o {output}/$f "{params.url}/$f" 2>> {log} || rm -f {output}/$f
@@ -87,6 +94,8 @@ rule fetch_amrfinder:
         if [ -z "{params.local}" ]; then
             for tg in $({{ cat {output}/taxgroup.tsv {output}/taxgroup.tab 2>/dev/null || true; }} | awk -F'\t' '$1 !~ /^#/ && $3 > 0 {{print $1}}'); do
                 curl -fsSL -o {output}/AMR_DNA-$tg.tsv "{params.url}/AMR_DNA-$tg.tsv" 2>> {log} || rm -f {output}/AMR_DNA-$tg.tsv
+                # the nucleotide references of the rRNA mutations (needed by the mutation module)
+                curl -fsSL -o {output}/AMR_DNA-$tg "{params.url}/AMR_DNA-$tg" 2>> {log} || rm -f {output}/AMR_DNA-$tg
             done
         fi
         test -s {output}/ReferenceGeneCatalog.txt || test -s {output}/ReferenceGeneCatalog.tsv
@@ -154,17 +163,33 @@ rule parse:
 
 
 PF_ENABLED = bool((DB.get("pointfinder") or {}).get("enabled"))
+# point-mutation module: needs AMRFinderPlus, CARD and PointFinder; not part of the mapping
+MUT_ENABLED = PF_ENABLED and bool((config.get("mutations") or {}).get("enabled"))
+
+
+rule mutations:
+    input:
+        amrfinder=f"{RAW}/amrfinder",
+        card=f"{RAW}/card",
+        pointfinder=f"{RAW}/pointfinder"
+    output: directory(f"{STD}/mutations")
+    log: f"{WORK}/logs/mutations.log"
+    shell:
+        "python -m argeement mutations --amrfinder {input.amrfinder} --card {input.card} "
+        "--pointfinder {input.pointfinder} --out {output} 2> {log}"
 
 
 rule build:
     input:
         std=expand(f"{STD}/{{db}}.tsv", db=DBS),
-        extra=[f"{STD}/pointfinder.inventory.json"] if PF_ENABLED else []
+        extra=[f"{STD}/pointfinder.inventory.json"] if PF_ENABLED else [],
+        mut=[f"{STD}/mutations"] if MUT_ENABLED else []
     output: f"{REL}/manifest.json"
     threads: config["threads"]
     params:
-        extra_inv="--extra-inventory pointfinder=" + f"{STD}/pointfinder.inventory.json" if PF_ENABLED else ""
+        extra_inv="--extra-inventory pointfinder=" + f"{STD}/pointfinder.inventory.json" if PF_ENABLED else "",
+        mut=f"--mutations {STD}/mutations" if MUT_ENABLED else ""
     shell:
         "python -m argeement build --std {input.std} --out {REL} --config {CFG} "
-        "--mmseqs {config[mmseqs]} --threads {threads} --profile {PROFILE} {params.extra_inv} "
+        "--mmseqs {config[mmseqs]} --threads {threads} --profile {PROFILE} {params.extra_inv} {params.mut} "
         "&& cp {CFG} {REL}/config.yaml"

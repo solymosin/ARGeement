@@ -42,6 +42,12 @@ databases:
     local: ""
     expect_version: ""
 
+# Point-mutation module (AMRFinderPlus, CARD, PointFinder): reference check, numbering and
+# liftover; written to releases/<profile>/<run>/mutations/. Not part of the mapping and not part
+# of the public export. Requires pointfinder.enabled.
+mutations:
+  enabled: true
+
 amrfinder:
   types: [AMR]               # STRESS, VIRULENCE kimarad
   # mutation, gene-disruption and susceptibility references are excluded

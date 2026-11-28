@@ -73,6 +73,22 @@ def cmd_build(a):
                 mf.write_text(json.dumps(man, indent=2, ensure_ascii=False))
         except (ValueError, OSError) as exc:
             print(f"[warning] the version of {name} was not added to the manifest: {exc}", file=sys.stderr)
+    # 1b. point-mutation tables (computed by `argeement mutations`): copied into the release,
+    # not part of the mapping and not part of the public export
+    if a.mutations:
+        src, dst = Path(a.mutations), Path(a.out) / "mutations"
+        try:
+            if dst.exists():
+                shutil.rmtree(dst)
+            shutil.copytree(src, dst)
+            mf = Path(a.out) / "manifest.json"
+            cf = dst / "counts.json"
+            if mf.exists() and cf.exists():
+                man = json.loads(mf.read_text())
+                man["mutations"] = json.loads(cf.read_text())
+                mf.write_text(json.dumps(man, indent=2, ensure_ascii=False))
+        except (OSError, ValueError) as exc:
+            print(f"[warning] the mutation tables were not added to the release: {exc}", file=sys.stderr)
     # 2. tartalmi riportok
     try:
         report(a.out, Path(a.out) / "DATABASES.md")
@@ -95,6 +111,13 @@ def cmd_inventory(a):
     t = inv["totals"]
     print(f"pointfinder: {t['species']} species, {t['mutation_positions']} mutation positions, "
           f"version: {inv['version']}", file=sys.stderr)
+
+
+def cmd_mutations(a):
+    from .mutations import run
+    counts = run(a.out, amrfinder=a.amrfinder, card=a.card, pointfinder=a.pointfinder)
+    print("mutations: " + ", ".join(f"{db} {n} rows" for db, n in counts["rows"].items()),
+          file=sys.stderr)
 
 
 def cmd_export(a):
@@ -279,7 +302,16 @@ def main(argv=None):
     p.add_argument("--profile", default="", help="profile name (recorded in the manifest)")
     p.add_argument("--extra-inventory", action="append", default=[], metavar="NAME=FILE",
                    help="inventory-only database (e.g. pointfinder=...json) for the report")
+    p.add_argument("--mutations", default="", metavar="DIR",
+                   help="output directory of `argeement mutations`, copied into the release")
     p.set_defaults(func=cmd_build)
+
+    p = sp.add_parser("mutations", help="point-mutation entries: reference check, numbering, liftover")
+    p.add_argument("--amrfinder", help="AMRFinderPlus database directory")
+    p.add_argument("--card", help="unpacked CARD broadstreet directory (card.json)")
+    p.add_argument("--pointfinder", help="pointfinder_db directory")
+    p.add_argument("--out", required=True, help="output directory")
+    p.set_defaults(func=cmd_mutations)
 
     p = sp.add_parser("diff", help="compare two releases")
     p.add_argument("old")

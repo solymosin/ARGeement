@@ -54,6 +54,8 @@ grep -q '"profile": "pinned"' releases/pinned/latest/manifest.json
 grep -q "2.4.0 (git $OLD)" releases/pinned/latest/manifest.json
 test -f releases/pinned/latest/config.yaml
 test -f releases/pinned/latest/inventory_pointfinder.json
+test -f releases/pinned/latest/mutations/mutations.tsv          # mutation module (step 1)
+grep -q '"mutations"' releases/pinned/latest/manifest.json
 grep -q "PointFinder" releases/pinned/latest/DATABASES.md
 grep -q "1 AMR_DNA-\* files" releases/pinned/latest/DATABASES.md          # copied from the local source
 grep -q '"disinfinder": "2.0.1 (git 09fc831)"' releases/pinned/latest/manifest.json
