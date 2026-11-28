@@ -259,6 +259,44 @@ for r in srows:
     if r["genus"] == "Escherichia" and r["issues"]:
         fail.append(f"strand: E. coli flagged {r['issues']!r}")
 
+# --- genus and species level (the Campylobacter situation) ------------------------------------
+# One GyrA-like protein and the change T86I in AMRFinderPlus (taxgroup 'Campylobacter', genus
+# only), PointFinder (directory 'campylobacter') and CARD ('Campylobacter coli'). Expected: the
+# change is shared by all three at genus level and at species level with C. jejuni/C. coli
+# pooled (the genus-only labels map to C. jejuni), but not at the strict species level.
+cj = list("M" + "".join(rng.choice(AA) for _ in range(149)))
+cj[85] = "T"
+cj = "".join(cj)
+G2 = Path(tempfile.mkdtemp())
+ga, gc, gp = G2 / "amrfinder", G2 / "card", G2 / "pointfinder" / "campylobacter"
+for d_ in (ga, gc, gp):
+    d_.mkdir(parents=True)
+(ga / "AMRProt.fa").write_text(f">WP_900000005.1:86:gyrA_T86I|1|1|gyrA|gyrA|mutation|2|||gyrA_mut\n{cj}\n")
+(ga / "AMRProt-mutation.tsv").write_text(
+    "#taxgroup\taccession_version\tmutation_position\tstandard_mutation_symbol\t"
+    "reported_mutation_symbol\tclass\tsubclass\tmutated_protein_name\n"
+    "Campylobacter\tWP_900000005.1\t86\tgyrA_T86I\tgyrA_T86I\tQ\tQ\tGyrA\n")
+(gc / "card.json").write_text(json.dumps({"_version": "9.9.9", "5": {
+    "model_type": "protein variant model", "ARO_accession": "9000005",
+    "model_name": "Campylobacter coli gyrA conferring resistance to fluoroquinolones",
+    "model_sequences": {"sequence": {"1": {"protein_sequence": {"sequence": cj},
+                                           "NCBI_taxonomy": {"NCBI_taxonomy_name": "Campylobacter coli"}}}},
+    "model_param": {"snp": {"param_type": "single resistance variant", "param_value": {"1": "T86I"}}}}}))
+(gp / "gyrA.fsa").write_text(">gyrA\n" + "".join(CODON[x] for x in cj) + "TAA\n")
+(gp / "resistens-overview.txt").write_text(
+    "#Gene_ID\tGene_name\tCodon_pos\tRef_nuc\tRef_codon\tRes_codon\tResistance\tPMID\tMechanism\t"
+    "Notes\tRequired_mut\n"
+    "gyrA\tgyrA\t86\tACC\tT\tI\tCiprofloxacin\t1\t\t\t\n")
+run(G2 / "out", amrfinder=ga, card=gc, pointfinder=G2 / "pointfinder")
+lv = json.loads((G2 / "out" / "info.json").read_text())["_species"]["levels"]
+three = "amrfinder+card+pointfinder"
+got = {k: lv[k][0].get(three, 0) for k in ("genus", "species (pooled)", "species (strict)")}
+if got != {"genus": 1, "species (pooled)": 1, "species (strict)": 0}:
+    fail.append(f"species levels: three-way changes {got}")
+grows = list(csv.DictReader(open(G2 / "out" / "mutations.tsv", newline=""), delimiter="\t"))
+if {r["species"] for r in grows} != {"Campylobacter jejuni/coli"}:
+    fail.append(f"species column: {sorted({r['species'] for r in grows})}")
+
 # --- ambiguous offset (the CARD Helicobacter 16S situation, on a protein) --------------------
 # Sites W50, W60, W70; the sequence has W only at 55, 65, 75 and 60, 70, 80, so the offsets +5
 # and +10 both fit all three sites on different residues. Expected: numbering 'ambiguous:...',

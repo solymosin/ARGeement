@@ -1,0 +1,22 @@
+# Species of the mutation entries, for the species-level liftover of argeement/mutations.py.
+# The three databases label their mutation groups differently: CARD by species (NCBI Taxonomy
+# names, serovars and subspecies included), AMRFinderPlus by taxgroup (sometimes only a genus,
+# e.g. "Escherichia"), PointFinder by directory (sometimes only a genus, e.g. "salmonella").
+# A label is reduced to "Genus species"; labels that name only a genus are mapped here to the
+# species their entries are curated for. Unmapped genus-only labels stay at genus level and are
+# listed in summary.md. Published with every release (the species-level numbers depend on it).
+
+# label naming only a genus -> species
+genus_labels:
+  Escherichia: Escherichia coli
+  Salmonella: Salmonella enterica
+  Klebsiella: Klebsiella pneumoniae
+  Campylobacter: Campylobacter jejuni
+
+# misspelt species names in the sources -> correct name
+corrections:
+  Neisseria meningititis: Neisseria meningitidis
+
+# species compared as one in the pooled grouping (the strict grouping keeps them apart)
+pools:
+  Campylobacter jejuni/coli: [Campylobacter jejuni, Campylobacter coli]

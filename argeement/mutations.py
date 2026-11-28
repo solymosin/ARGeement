@@ -46,7 +46,8 @@ PATTERNS = [
 ]
 COLS = ["db", "taxon", "genus", "gene", "gene_key", "seq_type", "kind", "pos", "ref", "alt",
         "symbol", "ref_id", "ref_check", "extra",
-        "numbering", "anchor", "lifted_pos", "lift_check", "issues"]
+        "numbering", "anchor", "lifted_pos", "lift_check", "issues",
+        "species", "species_anchor", "species_lifted_pos", "species_lift_check"]
 
 
 # (db, ref_id) -> list of candidate reference sequences (protein or nucleotide, as the entries)
@@ -72,6 +73,53 @@ def warn(msg):
 def genus_of(taxon):
     t = re.split(r"[\s_]+", str(taxon).strip())[0] if str(taxon).strip() else ""
     return t[:1].upper() + t[1:].lower() if t else "(unspecified)"
+
+
+SPECIES_ALIASES_FILE = Path(__file__).with_name("species_aliases.yaml")
+
+
+def load_species_aliases(path=SPECIES_ALIASES_FILE):
+    import yaml
+    d = yaml.safe_load(Path(path).read_text()) or {}
+    pools = {sp: name for name, members in (d.get("pools") or {}).items() for sp in members}
+    return d.get("genus_labels") or {}, d.get("corrections") or {}, pools
+
+
+def species_of(taxon, aliases, pooled):
+    """'Genus species' of a database label; a genus-only label through the alias table (else
+    the genus itself); with pooled, the pool name of pooled species."""
+    genus_labels, corrections, pools = aliases
+    w = [x for x in re.split(r"[\s_]+", str(taxon).strip()) if x]
+    if not w:
+        return "(unspecified)"
+    g = w[0][:1].upper() + w[0][1:].lower()
+    if len(w) < 2 or w[1].lower() in ("sp", "sp.", "spp", "spp."):
+        sp = genus_labels.get(g, g)
+    else:
+        sp = f"{g} {w[1].lower()}"
+    sp = corrections.get(sp, sp)
+    return pools.get(sp, sp) if pooled else sp
+
+
+def species_liftover(rows, aliases, pooled):
+    """Liftover with the group key at species level, on copies of the rows; returns the copies
+    (genus field = species key) and the pair statistics. The genus-level results in rows are
+    untouched."""
+    cp = [dict(r, genus=species_of(r["taxon"], aliases, pooled), issues="") for r in rows]
+    pair_stats, _ = liftover(cp, {})
+    return cp, pair_stats
+
+
+def overlap(rows):
+    """Database sets of the distinct lifted changes and positions (as in summary.md)."""
+    full, site = defaultdict(set), defaultdict(set)
+    for r in rows:
+        if r["kind"] in ("substitution", "promoter_substitution", "combination_substitution") \
+                and r["pos"] != "" and r["lifted_pos"] != "":
+            full[(r["genus"], r["gene_key"], r["seq_type"], r["lifted_pos"], r["ref"], r["alt"])].add(r["db"])
+            site[(r["genus"], r["gene_key"], r["seq_type"], r["lifted_pos"])].add(r["db"])
+    return (Counter("+".join(sorted(v)) for v in full.values()),
+            Counter("+".join(sorted(v)) for v in site.values()))
 
 
 def gene_key(gene):
@@ -719,7 +767,8 @@ def liftover(rows, info):
     def pick(refs):
         refs = [x for x in refs if x in chosen]
         return min(refs, key=lambda x: (DB_PRIORITY.index(x[0]), -len(by_ref[x]), x[1])) if refs else None
-    ecoli = {(gk, st): pick(refs) for (g, gk, st), refs in groups.items() if g == "Escherichia"}
+    ecoli = {(gk, st): pick(refs) for (g, gk, st), refs in groups.items()
+             if g in ("Escherichia", "Escherichia coli")}
     # rRNA references stored on the other strand than the E. coli rRNA: turned around (with
     # one or two sites the own check cannot tell the strand; see choose_refs)
     # rRNA strand: the own check cannot tell it with 1-2 sites (4 bases), and with the strict
@@ -951,7 +1000,7 @@ def flag_ecoli_duplicates(by_ref, chosen, numbering, ecoli, info, min_offset=5, 
     only listed for manual review (info, summary)."""
     found, review = [], []
     for key, rr in sorted(by_ref.items()):
-        if key not in chosen or key not in numbering or rr[0]["genus"] == "Escherichia":
+        if key not in chosen or key not in numbering or rr[0]["genus"].split(" ")[0] == "Escherichia":
             continue
         e = ecoli.get((rr[0]["gene_key"], rr[0]["seq_type"]))
         if not e or e == key:
@@ -1086,6 +1135,20 @@ def summarise(rows, info, dbs, pair_stats=(), num_stats=()):
                       + [before, after])
     md.append("\nGenes where liftover changed the number of positions shared by all listed databases:\n")
     md.append(table(["genus", "gene", "type"] + dbs + ["shared before", "shared after"], rr))
+    sp = info.get("_species")
+    if sp:
+        md.append("\n## Genus and species level\n")
+        md.append("The same liftover with the groups formed by species instead of genus (labels reduced "
+                  "to 'Genus species'; genus-only labels mapped by argeement/species_aliases.yaml). "
+                  "Pooled: species listed under `pools` compared as one; strict: kept apart. "
+                  "Changes / positions per database set:\n")
+        combos = sorted({k for lv in sp["levels"].values() for c in lv for k in c},
+                        key=lambda k: (-k.count("+"), k))
+        md.append(table(["databases"] + list(sp["levels"]),
+                        [[k] + [f"{lv[0].get(k, 0)} / {lv[1].get(k, 0)}" for lv in sp["levels"].values()]
+                         for k in combos] + [["groups"] + list(sp["groups"].values())]))
+        md.append("\nGenus-only labels and the species they were mapped to:\n")
+        md.append(table(["label", "species"], [[k, v] for k, v in sp["genus_only_labels"].items()]))
     md.append("\n## Flagged entries\n")
     md.append("Entries of references with ambiguous numbering (tied candidates that put the sites on "
               "different bases; not lifted over):\n")
@@ -1186,6 +1249,22 @@ def run(out, amrfinder=None, card=None, pointfinder=None):
         dbs.append(db)
     mark_alt_in_ref(rows, info)
     pair_stats, num_stats = liftover(rows, info)
+    # species level: pooled (primary; columns species*) and strict (counts only)
+    aliases = load_species_aliases()
+    sp_rows, _ = species_liftover(rows, aliases, pooled=True)
+    for r, c in zip(rows, sp_rows):
+        r["species"], r["species_anchor"] = c["genus"], c["anchor"]
+        r["species_lifted_pos"], r["species_lift_check"] = c["lifted_pos"], c["lift_check"]
+    strict_rows, _ = species_liftover(rows, aliases, pooled=False)
+    genus_only = sorted({r["taxon"] for r in rows
+                         if len([x for x in re.split(r"[\s_]+", str(r["taxon"]).strip()) if x]) < 2})
+    info["_species"] = dict(
+        levels={"genus": overlap(rows), "species (pooled)": overlap(sp_rows),
+                "species (strict)": overlap(strict_rows)},
+        genus_only_labels={t: species_of(t, aliases, False) for t in genus_only},
+        groups={"genus": len({(r["genus"], r["gene_key"], r["seq_type"]) for r in rows}),
+                "species (pooled)": len({(r["genus"], r["gene_key"], r["seq_type"]) for r in sp_rows}),
+                "species (strict)": len({(r["genus"], r["gene_key"], r["seq_type"]) for r in strict_rows})})
     with open(out / "ref_pairs.tsv", "w", newline="") as fh:
         w = csv.writer(fh, delimiter="\t", lineterminator="\n")
         cols = ("genus", "gene", "seq_type", "anchor", "ref", "len_anchor", "len_ref", "identity",
