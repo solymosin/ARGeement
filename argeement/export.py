@@ -306,7 +306,7 @@ Database versions: see `../manifest.json` (`database_versions`, and `mutations` 
 | `mutation_references.tsv` | reference sequence of a database | `ref_key`, `db`, `ref_id`, `taxon`, `genus`, `species`, `gene`, `gene_key`, `seq_type`, `length`, `leader_codons`, `numbering`, `strand_turned`, `strand_evidence`, `anchor` → ref_key, `species_anchor` → ref_key, `entries` |
 | `mutation_entries.tsv` | entry and alternative (a list of alternatives is split) | `entry_id`, `ref_key` → references, `db`, `symbol`, `kind`, `pos`, `ref`, `alt`, `ref_check`, `numbering`, `lifted_pos`, `lift_check`, `genus_site` → sites, `species_lifted_pos`, `species_lift_check`, `species_site` → sites, `extra` |
 | `mutation_sites.tsv` | lifted position, at genus and at species level | `site_id`, `level`, `group`, `gene_key`, `seq_type`, `anchor` → ref_key, `lifted_pos`, `databases`, `changes`, `entries` |
-| `mutation_issues.tsv` | finding about an entry or a reference | `scope` (entry / reference), `id` → entry_id or ref_key, `db`, `type`, `detail` |
+| `mutation_issues.tsv` | finding about an entry or a reference | `scope` (entry / reference / file), `id` → entry_id or ref_key (a file path for `file`), `db`, `type`, `detail` |
 | `species_aliases.yaml` | – | how database labels were mapped to species (genus-only labels, serovars, corrections, pooled species) |
 
 Two entries correspond when they share `genus_site` (or `species_site`) and `ref`/`alt`. Empty
@@ -319,7 +319,10 @@ the reference already carries the alternative). `numbering`: how the positions o
 entries relate to the sequence (`own`; `offset:+k`; `cds_leader:+k`; `ecoli` = E. coli homologue
 numbers; `anchor`; `ambiguous:a|b` = tied readings on different residues, not lifted; `unresolved`).
 `lift_check`: the result of carrying the position to the anchor (`same_ref` = the anchor has the
-same reference residue there; `anchor_has:<x>`; `ambiguous_numbering`; others: not lifted).
+same reference residue there; `anchor_has:<x>`; `ambiguous_numbering`; `nominal`: the entry
+names no usable position on a sequence, e.g. a reference without sequence; `no_ref`: the reference
+sequence is missing; others: not lifted). In `mutation_sites.tsv`, `databases` lists every database
+with an entry at the position, whatever the change; `changes` lists the changes.
 
 **Issue types.** `stored_reverse_complement` (rRNA record stored on the other strand than the
 gene; the tool reads the stored strand), `strand_label_contradicts_sequence` (CARD strand label

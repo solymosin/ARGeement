@@ -1324,8 +1324,15 @@ def write_tables(out, rows, info):
                                       f"start codon found may be an internal Met if the file begins "
                                       f"inside the gene)"))
     for w in info.get("pointfinder.files whose record names another gene (not used)", []):
-        issues.append(dict(scope="reference", id=f"pointfinder:{w.split(':')[0]}", db="pointfinder",
-                           type="file_holds_other_gene", detail=w.split(": ", 1)[1] if ": " in w else w))
+        path, _, det = w.partition(": ")
+        sp_, _, fname = path.partition("/")
+        stem = f"{sp_}/{Path(fname).stem.replace('-', '_')}"
+        hit = [k for k in refs if k.startswith("pointfinder:")
+               and k.split(":", 1)[1].split("#")[0].replace("-", "_") == stem]
+        for k in hit or [f"pointfinder:{path}"]:
+            # the entries of the file are kept as a reference without sequence (ref_check no_ref)
+            issues.append(dict(scope="reference" if hit else "file", id=k, db="pointfinder",
+                               type="file_holds_other_gene", detail=f"{fname}: {det}"))
     for name, data in (("mutation_references", [refs[k] for k in sorted(refs)]),
                        ("mutation_entries", entries),
                        ("mutation_sites", [dict(v, databases="+".join(sorted(v["databases"])),

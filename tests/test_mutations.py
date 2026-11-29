@@ -130,6 +130,10 @@ gyb = "".join(gyb)
 (lp / "gyrB.fsa").write_text(">gyrB\nAGTAAA" + "".join(CODON[x] for x in gyb) + "TAA\n")
 with open(lp / "resistens-overview.txt", "a") as fh:
     fh.write("gyrB\tgyrB\t32\tGAA\tE\tK\tTestomycin\t1\t\t\t\n")
+# a per-gene file that holds another gene (the PointFinder ethA-promoter-size-74bp.fsa situation)
+(lp / "abcB.fsa").write_text(">xyzC_1_AB000001.1\n" + "".join(CODON[x] for x in gyb) + "TAA\n")
+with open(lp / "resistens-overview.txt", "a") as fh:
+    fh.write("abcB\tabcB\t10\tGAA\tE\tK\tTestomycin\t1\t\t\t\n")
 run(L / "out", amrfinder=la, pointfinder=L / "pointfinder")
 lrows = list(csv.DictReader(open(L / "out" / "mutations.tsv", newline=""), delimiter="\t"))
 for r in (x for x in lrows if x["db"] == "pointfinder" and x["gene_key"] == "rpsl"):
@@ -345,6 +349,12 @@ def issue_types(d):
 # a file that starts before the start codon but whose entries use the file numbering: informational
 lead_types = {r["id"]: r["type"] for r in csv.DictReader(open(L / "out" / "mutation_issues.tsv", newline=""),
                                                          delimiter="\t") if r["scope"] == "reference"}
+lref = {r["ref_key"] for r in csv.DictReader(open(L / "out" / "mutation_references.tsv", newline=""),
+                                               delimiter="\t")}
+wrong = [r for r in csv.DictReader(open(L / "out" / "mutation_issues.tsv", newline=""), delimiter="\t")
+         if r["type"] == "file_holds_other_gene"]
+if not wrong or any(r["scope"] != "reference" or r["id"] not in lref for r in wrong):
+    fail.append(f"file_holds_other_gene: {wrong}")
 if lead_types.get("pointfinder:klebsiella/rpsL") != "cds_leader" or \
         lead_types.get("pointfinder:klebsiella/gyrB") != "file_starts_before_start_codon":
     fail.append(f"leader issue type: {lead_types}")

@@ -23,6 +23,6 @@ valid_species:
 corrections:
   Neisseria meningititis: Neisseria meningitidis
 
-# species compared as one in the pooled grouping (the strict grouping keeps them apart)
+# species compared as one (AMRFinderPlus and PointFinder do not separate them by label)
 pools:
   Campylobacter jejuni/coli: [Campylobacter jejuni, Campylobacter coli]
