@@ -399,7 +399,13 @@ for src in (out, L / "out", D / "out", P2 / "out", S2 / "out"):
         got = list(csv.DictReader(open(pub / f"{name}.tsv", newline=""), delimiter="\t"))
         if got and list(got[0]) != cols:
             fail.append(f"public {name}: columns {list(got[0])}")
-    text = "".join((pub / f"{n}.tsv").read_text() for n in PUBLIC_TABLES)
+    # search everything except the hash columns (a symbol made of hex characters only, e.g. D63A,
+    # can occur inside a hash by chance)
+    text = ""
+    for n in PUBLIC_TABLES:
+        for row in csv.DictReader(open(pub / f"{n}.tsv", newline=""), delimiter="\t"):
+            text += "\t".join(v for k, v in row.items() if k not in ("mut_id", "related")
+                              and not (k == "id" and v.startswith("M-"))) + "\n"
     for e in full:                                   # no notation of any entry leaks out
         if e["symbol"] and e["symbol"] in text:
             fail.append(f"public tables of {src.parent.name} contain the symbol {e['symbol']}")
