@@ -31,7 +31,8 @@ FIGURES = [
     ("fig_workflow", "asset",
      "The processing workflow of ARGeement. ResFinder, DisinFinder and PointFinder are databases of "
      "the Center for Genomic Epidemiology (CGE). PointFinder and the mutation part of the databases "
-     "enter only the mutation inventory and take no part in the sequence-based mapping."),
+     "take no part in the sequence-based mapping of genes; their point mutations are matched "
+     "separately, by lifted position (point-mutation correspondence, export/mutations/)."),
     ("fig_hierarchy", "asset",
      "Part of the NCBI gene hierarchy. In allele-rich families the node of an entry is an allele "
      "(e.g. <i>blaTEM-1</i>), and the family is then the parent node (<i>blaTEM</i>); for single "

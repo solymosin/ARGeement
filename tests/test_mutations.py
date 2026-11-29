@@ -17,7 +17,7 @@ import random
 import subprocess
 import sys
 import tempfile
-from collections import defaultdict
+from collections import Counter, defaultdict
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -379,6 +379,40 @@ for e in ent:
             fail.append(f"mutation_entries: {f_} {e[f_]} not in mutation_sites")
 if {sites_t[e["genus_site"]]["databases"] for e in ent if e["genus_site"]} != {"amrfinder+card+pointfinder"}:
     fail.append(f"mutation_sites: {sorted(v['databases'] for v in sites_t.values())}")
+
+# --- public tables: keys and correspondences only -------------------------------------------
+from argeement.mutations import PUBLIC_TABLES, mut_id, public_tables  # noqa: E402
+for src in (out, L / "out", D / "out", P2 / "out", S2 / "out"):
+    pub = src.parent / "public"
+    public_tables(src, pub)
+    full = list(csv.DictReader(open(src / "mutation_entries.tsv", newline=""), delimiter="\t"))
+    for name, cols in PUBLIC_TABLES.items():
+        got = list(csv.DictReader(open(pub / f"{name}.tsv", newline=""), delimiter="\t"))
+        if got and list(got[0]) != cols:
+            fail.append(f"public {name}: columns {list(got[0])}")
+    text = "".join((pub / f"{n}.tsv").read_text() for n in PUBLIC_TABLES)
+    for e in full:                                   # no notation of any entry leaks out
+        if e["symbol"] and e["symbol"] in text:
+            fail.append(f"public tables of {src.parent.name} contain the symbol {e['symbol']}")
+            break
+    pe = list(csv.DictReader(open(pub / "mutation_entries.tsv", newline=""), delimiter="\t"))
+    if {x["mut_id"] for x in pe} != {e["mut_id"] for e in full}:
+        fail.append(f"public entries of {src.parent.name}: mut_id set differs")
+    for x in csv.DictReader(open(pub / "mutation_issues.tsv", newline=""), delimiter="\t"):
+        if x["related"] and x["related"] not in {e["mut_id"] for e in full}:
+            fail.append(f"public issue related {x['related']} unknown")
+# the same change in three databases shares one genus_change; mut_id is reproducible
+pe = list(csv.DictReader(open(T / "public" / "mutation_entries.tsv", newline=""), delimiter="\t"))
+if sorted(Counter(x["genus_change"] for x in pe).values()) != [3, 3]:
+    fail.append(f"public genus_change groups: {Counter(x['genus_change'] for x in pe)}")
+if any(r["mut_id"] != mut_id(r) for r in rows):
+    fail.append("mut_id not reproducible from the row")
+dpub = list(csv.DictReader(open(D / "public" / "mutation_issues.tsv", newline=""), delimiter="\t"))
+dup = [x for x in dpub if x["type"] == "possible_ecoli_numbered_duplicate_of"]
+want_rel = {r["symbol"]: r["mut_id"] for r in csv.DictReader(open(D / "out" / "mutations.tsv", newline=""),
+                                                              delimiter="\t")}
+if [x["related"] for x in dup] != [want_rel["23S_T220A"]]:
+    fail.append(f"public duplicate issue: {dup}")
 
 if b"\r\n" in (out / "mutations.tsv").read_bytes():
     fail.append("mutations.tsv has CRLF line endings")

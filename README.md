@@ -120,10 +120,13 @@ stored on the other strand, strand labels contradicting the sequence, entries th
 written with E. coli numbers, references that already carry the alternative, ambiguous numbering,
 reference files that hold another gene) are listed with each release.
 
-Output in `releases/<profile>/<run>/mutations/` and in the public export (`export/mutations/`):
+The release (`releases/<profile>/<run>/mutations/`) holds the full tables: `mutations.tsv`,
 `mutation_references.tsv`, `mutation_entries.tsv`, `mutation_sites.tsv`, `mutation_issues.tsv`,
-`species_aliases.yaml` and a README describing the columns; the working files `mutations.tsv`
-(one flat table), `ref_pairs.tsv`, `summary.md` and `info.json` stay in the release. Switch the
+`ref_pairs.tsv`, `summary.md`. The public export (`export/mutations/`) holds **keys and
+correspondences only, no database content**: references by the databases' own identifiers
+(`ref_id`), entries by `mut_id` (a hash of the entry, reproduced by running the module on one's own
+copy of the databases), and which entries share a lifted position and change, with the issues
+found; no symbols, positions, bases, names or sequences. Switch the
 module off with `mutations: enabled: false` in `config.yaml`. Run it on its own with
 
 ```bash

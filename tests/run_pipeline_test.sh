@@ -57,13 +57,16 @@ test -f releases/pinned/latest/inventory_pointfinder.json
 test -f releases/pinned/latest/mutations/mutations.tsv          # mutation module (step 1)
 grep -q '"mutations"' releases/pinned/latest/manifest.json
 # the public export carries the mutation correspondence tables, with checksums
-for f in mutation_references.tsv mutation_entries.tsv mutation_sites.tsv mutation_issues.tsv \
+for f in mutation_references.tsv mutation_entries.tsv mutation_issues.tsv \
          species_aliases.yaml README.md; do
     test -f releases/pinned/latest/export/mutations/$f
     grep -q "  mutations/$f\$" releases/pinned/latest/export/SHA256SUMS
 done
 (cd releases/pinned/latest/export && sha256sum --quiet -c SHA256SUMS)
 grep -q 'mutations/' releases/pinned/latest/export/README.md
+# keys only: the public entry table carries no database content
+test "$(head -1 releases/pinned/latest/export/mutations/mutation_entries.tsv)" = \
+     "$(printf 'mut_id\tref_key\tgenus_site\tgenus_change\tspecies_site\tspecies_change')"
 grep -q "PointFinder" releases/pinned/latest/DATABASES.md
 grep -q "1 AMR_DNA-\* files" releases/pinned/latest/DATABASES.md          # copied from the local source
 grep -q '"disinfinder": "2.0.1 (git 09fc831)"' releases/pinned/latest/manifest.json

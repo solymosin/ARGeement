@@ -45,7 +45,7 @@ PATTERNS = [
     ("insertion_or_delins", re.compile(r"^(?P<ref>[A-Z])(?P<pos>-?\d+)(?P<alt>[A-Z]{2,})$")),
     ("mnv_or_delins", re.compile(r"^(?P<ref>[A-Z]{2,})(?P<pos>-?\d+)(?P<alt>[A-Z]+)$")),
 ]
-COLS = ["db", "taxon", "genus", "gene", "gene_key", "seq_type", "kind", "pos", "ref", "alt",
+COLS = ["mut_id", "db", "taxon", "genus", "gene", "gene_key", "seq_type", "kind", "pos", "ref", "alt",
         "symbol", "ref_id", "ref_check", "extra",
         "numbering", "anchor", "lifted_pos", "lift_check", "issues",
         "species", "species_anchor", "species_lifted_pos", "species_lift_check"]
@@ -1216,6 +1216,16 @@ def summarise(rows, info, dbs, pair_stats=(), num_stats=()):
     return "\n".join(md) + "\n"
 
 
+def mut_id(r):
+    """Stable key of an entry: 'M-' + the first 16 hex digits of the SHA-256 of
+    db, ref_id, symbol (the database's own notation), alt (one alternative) and kind, joined by tabs.
+    The same database version gives the same keys on every machine; the key reveals nothing of
+    the entry."""
+    import hashlib
+    raw = "\t".join((r["db"], r["ref_id"], r["symbol"], r["alt"], r["kind"]))
+    return "M-" + hashlib.sha256(raw.encode()).hexdigest()[:16].upper()
+
+
 def mark_alt_in_ref(rows, info):
     """'alt_in_ref': the own reference already carries the listed alternative at the stated
     position (the 'mismatch:<found>' of the reference check equals the alternative). A tool that
@@ -1236,12 +1246,12 @@ TABLES = {
     "mutation_references": ["ref_key", "db", "ref_id", "taxon", "genus", "species", "gene", "gene_key",
                             "seq_type", "length", "leader_codons", "numbering", "strand_turned",
                             "strand_evidence", "anchor", "species_anchor", "entries"],
-    "mutation_entries": ["entry_id", "ref_key", "db", "symbol", "kind", "pos", "ref", "alt", "ref_check",
+    "mutation_entries": ["entry_id", "mut_id", "ref_key", "db", "symbol", "kind", "pos", "ref", "alt", "ref_check",
                          "numbering", "lifted_pos", "lift_check", "genus_site", "species_lifted_pos",
                          "species_lift_check", "species_site", "extra"],
     "mutation_sites": ["site_id", "level", "group", "gene_key", "seq_type", "anchor", "lifted_pos",
                        "databases", "changes", "entries"],
-    "mutation_issues": ["scope", "id", "db", "type", "detail"],
+    "mutation_issues": ["scope", "id", "db", "type", "detail", "related"],
 }
 
 
@@ -1281,8 +1291,11 @@ def write_tables(out, rows, info):
         return sid
 
     entries, issues = [], []
+    by_sym = {}
     for eid, r in zip(ids, rows):
-        entries.append(dict(entry_id=eid, ref_key=ref_key(r), db=r["db"], symbol=r["symbol"],
+        by_sym.setdefault((r["db"], r["ref_id"], r["symbol"]), eid)
+    for eid, r in zip(ids, rows):
+        entries.append(dict(entry_id=eid, mut_id=r["mut_id"], ref_key=ref_key(r), db=r["db"], symbol=r["symbol"],
                             kind=r["kind"], pos=r["pos"], ref=r["ref"], alt=r["alt"],
                             ref_check=r["ref_check"], numbering=r["numbering"], lifted_pos=r["lifted_pos"],
                             lift_check=r["lift_check"],
@@ -1297,18 +1310,19 @@ def write_tables(out, rows, info):
             det = t[len(typ):].lstrip(" :")
             if det.startswith("(") and det.endswith(")"):
                 det = det[1:-1]
-            issues.append(dict(scope="entry", id=eid, db=r["db"], type=typ, detail=det))
+            rel = by_sym.get((r["db"], r["ref_id"], det.split(" ")[0])) if typ.endswith("duplicate_of") else ""
+            issues.append(dict(scope="entry", id=eid, db=r["db"], type=typ, detail=det, related=rel or ""))
         if r["ref_check"] == "alt_in_ref":
             issues.append(dict(scope="entry", id=eid, db=r["db"], type="alt_in_ref",
                                detail=f"{r['symbol']}: the reference carries {r['alt']} at {r['pos']}"))
         if r["lift_check"] == "ambiguous_numbering":
             issues.append(dict(scope="entry", id=eid, db=r["db"], type="ambiguous_numbering",
                                detail=r["numbering"]))
-    by_sym = {(r["db"], r["ref_id"], r["symbol"]): eid for eid, r in zip(ids, rows)}
     for x in info.get("_duplicate_review", []):
         issues.append(dict(scope="entry", id=by_sym.get((x["db"], x["ref"], x["entry"]), ""), db=x["db"],
                            type="review_near_ecoli_number",
-                           detail=f"{x['entry']} within 2 of the E. coli number {x['ecoli']} of {x['near']}"))
+                           detail=f"{x['entry']} within 2 of the E. coli number {x['ecoli']} of {x['near']}",
+                           related=by_sym.get((x["db"], x["ref"], x["near"]), "")))
     for k, v in sorted(refs.items()):
         if v["leader_codons"] and v["numbering"].startswith("cds_leader"):
             # the entries use protein numbering, the tool tests file codons: wrong site
@@ -1347,6 +1361,66 @@ def write_tables(out, rows, info):
     return {"references": len(refs), "entries": len(entries), "sites": len(sites), "issues": len(issues)}
 
 
+PUBLIC_TABLES = {
+    "mutation_references": ["ref_key", "db", "ref_id", "species", "gene_key", "seq_type", "numbering",
+                            "strand_turned", "anchor", "species_anchor", "entries"],
+    "mutation_entries": ["mut_id", "ref_key", "genus_site", "genus_change", "species_site", "species_change"],
+    "mutation_issues": ["scope", "id", "db", "type", "related", "note"],
+}
+# notes that carry no database content (evidence, numbering labels, codon counts)
+_NOTE_TYPES = ("stored_reverse_complement", "strand_label_contradicts_sequence", "ambiguous_numbering")
+
+
+def public_tables(src, dst):
+    """The exported (public) form of the mutation tables in src: keys and correspondences only,
+    no database content (no symbols, positions, bases, residues, names or sequences). Entries are
+    identified by mut_id, which `argeement mutations` reproduces from one's own copy of the
+    databases; references by ref_id, the databases' own identifiers. Sites and changes are
+    integers valid within the release: entries with the same genus_change (species_change) are
+    the same change at the same lifted position; the same genus_site, the same position."""
+    src, dst = Path(src), Path(dst)
+    rd = lambda n: list(csv.DictReader(open(src / f"{n}.tsv", newline=""), delimiter="\t"))
+    refs, ents, iss = rd("mutation_references"), rd("mutation_entries"), rd("mutation_issues")
+    keys = {"gs": set(), "gc": set(), "ss": set(), "sc": set()}
+    for e in ents:
+        if e["genus_site"]:
+            keys["gs"].add(e["genus_site"]); keys["gc"].add((e["genus_site"], e["ref"], e["alt"]))
+        if e["species_site"]:
+            keys["ss"].add(e["species_site"]); keys["sc"].add((e["species_site"], e["ref"], e["alt"]))
+    ids = {k: {x: i for i, x in enumerate(sorted(v), 1)} for k, v in keys.items()}
+    out_e = set()
+    for e in ents:
+        out_e.add((e["mut_id"], e["ref_key"],
+                   ids["gs"].get(e["genus_site"], ""), ids["gc"].get((e["genus_site"], e["ref"], e["alt"]), ""),
+                   ids["ss"].get(e["species_site"], ""),
+                   ids["sc"].get((e["species_site"], e["ref"], e["alt"]), "")))
+    to_mut = {e["entry_id"]: e["mut_id"] for e in ents}
+    out_i = set()
+    for x in iss:
+        i = to_mut.get(x["id"], x["id"]) if x["scope"] == "entry" else x["id"]
+        rel = to_mut.get(x.get("related", ""), "")
+        if x["type"] in _NOTE_TYPES:
+            note = x["detail"]
+        elif x["type"] in ("cds_leader", "file_starts_before_start_codon"):
+            note = x["detail"].split(";")[0]
+        elif x["type"] == "file_holds_other_gene":
+            note = "the reference file holds a record of another gene"
+        else:
+            note = ""
+        out_i.add((x["scope"], i, x["db"], x["type"], rel, note))
+    dst.mkdir(parents=True, exist_ok=True)
+    for name, data in (("mutation_references", [{k: r[k] for k in PUBLIC_TABLES["mutation_references"]}
+                                                 for r in refs]),
+                       ("mutation_entries", [dict(zip(PUBLIC_TABLES["mutation_entries"], t)) for t in sorted(out_e)]),
+                       ("mutation_issues", [dict(zip(PUBLIC_TABLES["mutation_issues"], t))
+                                            for t in sorted(out_i, key=lambda t: (t[3], t[2], t[1], t[4]))])):
+        with open(dst / f"{name}.tsv", "w", newline="") as fh:
+            w = csv.DictWriter(fh, fieldnames=PUBLIC_TABLES[name], delimiter="\t", lineterminator="\n")
+            w.writeheader()
+            w.writerows(data)
+    return {n: sum(1 for _ in open(dst / f"{n}.tsv")) - 1 for n in PUBLIC_TABLES}
+
+
 def reset():
     """Clear the per-run reference tables (the alignment caches are keyed by sequence and stay)."""
     REFSEQ.clear()
@@ -1369,6 +1443,8 @@ def run(out, amrfinder=None, card=None, pointfinder=None):
         print(f"{db}: {len(got)} rows", file=sys.stderr)
         rows += got
         dbs.append(db)
+    for r in rows:
+        r["mut_id"] = mut_id(r)
     mark_alt_in_ref(rows, info)
     pair_stats, num_stats = liftover(rows, info)
     # species level (pooled species compared as one; columns species*)
