@@ -75,20 +75,25 @@ rule fetch_amrfinder:
         for f in {params.files}; do
             if [ -n "{params.local}" ]; then
                 if [ -e "{params.local}/$f" ]; then cp "{params.local}/$f" {output}/; fi
-                # rRNA mutation tables and their nucleotide references (FASTA without extension
-                # or .fa/.fasta); BLAST index files (.n*) are skipped
-                for d in "{params.local}"/AMR_DNA-*; do
-                    [ -f "$d" ] || continue
-                    case "$d" in
-                        *.tsv|*.tab|*.fa|*.fasta) cp "$d" {output}/ ;;
-                        *.*) ;;
-                        *) cp "$d" {output}/ ;;
-                    esac
-                done
             else
                 curl -fsSL -o {output}/$f "{params.url}/$f" 2>> {log} || rm -f {output}/$f
             fi
         done
+        if [ -n "{params.local}" ]; then
+            # rRNA mutation tables and their nucleotide references (FASTA without extension
+            # or .fa/.fasta); BLAST index files (.n*) are skipped
+            for d in "{params.local}"/AMR_DNA-*; do
+                [ -f "$d" ] || continue
+                case "$d" in
+                    *.tsv|*.tab|*.fa|*.fasta) cp "$d" {output}/ ;;
+                    *.*) ;;
+                    *) cp "$d" {output}/ ;;
+                esac
+            done
+        fi
+        # the mutation module needs the protein mutation table; say so in the log if it is missing
+        test -s {output}/AMRProt-mutation.tsv || test -s {output}/AMRProt-mutation.tab || \
+            echo "warning: AMRProt-mutation.tsv not found in the AMRFinderPlus source" >> {log}
         # rRNA mutations: AMR_DNA-<taxgroup>.tsv for the taxonomic groups that have a nucleotide
         # reference in the taxgroup table (column 3 > 0)
         if [ -z "{params.local}" ]; then

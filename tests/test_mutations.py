@@ -21,7 +21,16 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from argeement.mutations import run  # noqa: E402
+import contextlib  # noqa: E402
+import io  # noqa: E402
+from argeement.mutations import run as _run  # noqa: E402
+
+
+def run(*a, **k):
+    """The module, with its progress messages and warnings kept out of the test output (some
+    synthetic data sets deliberately lack AMRProt-mutation.tsv)."""
+    with contextlib.redirect_stderr(io.StringIO()):
+        return _run(*a, **k)
 
 AA = "ACDEFGHIKLMNPQRSTVWY"
 CODON = {"A": "GCT", "C": "TGT", "D": "GAT", "E": "GAA", "F": "TTT", "G": "GGT", "H": "CAT",
