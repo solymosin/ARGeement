@@ -65,6 +65,26 @@ done
 test -f $E/mut_species_aliases.yaml
 (cd $E && sha256sum --quiet -c SHA256SUMS)
 grep -q 'mut_changes' $E/README.md
+# every Python block of the README runs in the export directory (brace bugs, missing files)
+python3 - "$E" <<'PYEOF'
+import re, subprocess, sys
+d = sys.argv[1]
+blocks = re.findall(r"```python\n(.*?)```", open(f"{d}/README.md").read(), re.S)
+assert len(blocks) >= 3, f"README: {len(blocks)} python blocks"
+for i, b in enumerate(blocks, 1):
+    r = subprocess.run([sys.executable, "-c", b], cwd=d, capture_output=True, text=True)
+    assert r.returncode == 0, f"README block {i} failed:\n{r.stderr[-600:]}"
+PYEOF
+# the manifest says how many rows the exported tables have, not only the local ones
+python3 - "$E" <<'PYEOF'
+import csv, json, sys
+d = sys.argv[1]
+m = json.load(open(f"{d}/manifest.json"))["mutations"]
+assert "tables_scope" in m, "manifest: no tables_scope"
+for t, n in m["export_tables"].items():
+    rows = sum(1 for _ in open(f"{d}/{t}.tsv")) - 1
+    assert rows == n, f"manifest export_tables {t}: {n} vs {rows} rows"
+PYEOF
 grep -q 'CREATE TABLE mut_changes' $E/schema.sql
 test "$(head -1 $E/mut_entries.tsv)" = "$(printf 'meid\tdb_id\tmut_id\tref_id\tkind')"
 # the whole export loads into SQLite with every foreign key resolved (the README example)

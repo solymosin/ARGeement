@@ -83,13 +83,18 @@ def load_species_aliases(path=SPECIES_ALIASES_FILE):
     import yaml
     d = yaml.safe_load(Path(path).read_text()) or {}
     pools = {sp: name for name, members in (d.get("pools") or {}).items() for sp in members}
-    return d.get("genus_labels") or {}, d.get("corrections") or {}, pools, d.get("valid_species") or {}
+    corr = dict(d.get("corrections") or {}, **(d.get("genus_labels_extra") or {}))
+    return d.get("genus_labels") or {}, corr, pools, d.get("valid_species") or {}
 
 
 def species_of(taxon, aliases, pooled):
     """'Genus species' of a database label; a genus-only label through the alias table (else
     the genus itself); with pooled, the pool name of pooled species."""
     genus_labels, corrections, pools, valid = aliases
+    raw = " ".join(str(taxon).split())
+    if raw in corrections:                 # collective labels ("Klebsiella mutant") and misspellings
+        sp = corrections[raw]
+        return pools.get(sp, sp) if pooled else sp
     w = [x for x in re.split(r"[\s_]+", str(taxon).strip()) if x]
     if not w:
         return "(unspecified)"
@@ -997,6 +1002,9 @@ def flag_ecoli_duplicates(by_ref, chosen, numbering, ecoli, info, min_offset=5, 
     position by at least min_offset, and x's position is within `near` of y's E. coli position.
     A single matching base is no evidence of the right position (4 letters), so such entries
     pass the own-reference check; the pattern of the other entries is the evidence.
+    Where no entry with the same change is found but another entry's E. coli number is exactly
+    the position of x, the entry is flagged as possible_ecoli_numbered_entry_at_site_of: it is
+    E. coli-numbered too, but its change is not listed at the native position.
     Flagged (issues column) on nucleotide references only. On proteins a wrong entry passes the
     own check by chance far less often (20 letters), and neighbouring real mutations of the same
     residue type are common (e.g. M. tuberculosis GyrA D89N and D94N), so protein matches are
@@ -1022,18 +1030,26 @@ def flag_ecoli_duplicates(by_ref, chosen, numbering, ecoli, info, min_offset=5, 
                 continue
             ents.append((r, int(r["pos"]), to_ecoli[i] + 1))
         for x, px, _ in ents:
+            cands = []
             for y, py, ey in ents:
-                if y is x or py == px or (x["ref"], x["alt"]) != (y["ref"], y["alt"]):
+                if y is x or py == px or abs(py - ey) < min_offset or abs(px - ey) > near:
                     continue
-                if abs(py - ey) >= min_offset and abs(px - ey) <= near:
-                    if x["seq_type"] == "nucleotide":
-                        add_issue(x, f"possible_ecoli_numbered_duplicate_of:{y['symbol']} "
-                                     f"(E. coli {ey})")
-                        found.append(f"{key[0]}:{key[1]} {x['symbol']} ~ {y['symbol']}")
-                    else:
-                        review.append(dict(db=key[0], ref=key[1], genus=x["genus"], gene=x["gene"],
-                                           entry=x["symbol"], near=y["symbol"], ecoli=ey))
-                    break
+                same_alt = (x["ref"], x["alt"]) == (y["ref"], y["alt"])
+                cands.append((abs(px - ey), not same_alt, py, y, ey))
+            if not cands:
+                continue
+            # the nearest candidate wins; at the same distance the one with the same change
+            d, alt_differs, _, y, ey = min(cands, key=lambda c: c[:3])
+            if alt_differs and d != 0:
+                continue          # a different change counts only at an exact number match
+            if x["seq_type"] == "nucleotide":
+                kind = ("possible_ecoli_numbered_entry_at_site_of" if alt_differs
+                        else "possible_ecoli_numbered_duplicate_of")
+                add_issue(x, f"{kind}:{y['symbol']} (E. coli {ey})")
+                found.append(f"{key[0]}:{key[1]} {x['symbol']} ~ {y['symbol']}")
+            else:
+                review.append(dict(db=key[0], ref=key[1], genus=x["genus"], gene=x["gene"],
+                                   entry=x["symbol"], near=y["symbol"], ecoli=ey))
     info["liftover.possible E. coli-numbered duplicates"] = found
     info["_duplicate_review"] = review
 
@@ -1154,6 +1170,10 @@ def summarise(rows, info, dbs, pair_stats=(), num_stats=()):
                          for k in combos] + [["groups"] + list(sp["groups"].values())]))
         md.append("\nGenus-only labels and the species they were mapped to:\n")
         md.append(table(["label", "species"], [[k, v] for k, v in sp["genus_only_labels"].items()]))
+        if info.get("_species_unmapped"):
+            md.append("\nLabels that could not be mapped to a species (they stay as their own group; add "
+                      "them to argeement/species_aliases.yaml if they name a species): "
+                      + ", ".join(f"`{x}`" for x in info["_species_unmapped"]) + "\n")
         md.append("\nOther labels rewritten by the alias table (serovars, collective names, corrections):\n")
         md.append(table(["label", "species"], [[k, v] for k, v in sp.get("rewritten_labels", {}).items()]))
     md.append("\n## Flagged entries\n")
@@ -1310,7 +1330,8 @@ def write_tables(out, rows, info):
             det = t[len(typ):].lstrip(" :")
             if det.startswith("(") and det.endswith(")"):
                 det = det[1:-1]
-            rel = by_sym.get((r["db"], r["ref_id"], det.split(" ")[0])) if typ.endswith("duplicate_of") else ""
+            rel = (by_sym.get((r["db"], r["ref_id"], det.split(" ")[0]))
+                   if typ.endswith(("duplicate_of", "entry_at_site_of")) else "")
             issues.append(dict(scope="entry", id=eid, db=r["db"], type=typ, detail=det, related=rel or ""))
         if r["ref_check"] == "alt_in_ref":
             issues.append(dict(scope="entry", id=eid, db=r["db"], type="alt_in_ref",
@@ -1503,6 +1524,11 @@ def run(out, amrfinder=None, card=None, pointfinder=None):
     rewritten = sorted({(r["taxon"], species_of(r["taxon"], aliases, False)) for r in rows
                         if r["taxon"] not in genus_only
                         and species_of(r["taxon"], aliases, False) != plain(r["taxon"])})
+    unmapped = sorted({species_of(r["taxon"], aliases, False) for r in rows
+                       if len(species_of(r["taxon"], aliases, False).split(" ")) < 2
+                       or species_of(r["taxon"], aliases, False).split(" ")[1] in
+                       ("mutant", "sp", "spp", "mutants", "serovars", "unspecified)")})
+    info["_species_unmapped"] = unmapped
     info["_species"] = dict(
         levels={"genus": overlap(rows), "species": overlap(sp_rows)},
         genus_only_labels={t: species_of(t, aliases, False) for t in genus_only},

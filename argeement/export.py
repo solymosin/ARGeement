@@ -393,15 +393,21 @@ needs no software.
 `ecoli` (E. coli homologue numbers); `anchor`; `own|ecoli`; `ambiguous:a|b` (tied readings on
 different residues, not lifted); `unresolved`. Issue types: `stored_reverse_complement`,
 `strand_label_contradicts_sequence`, `alt_in_ref` (the reference already carries the alternative),
-`ambiguous_numbering`, `possible_ecoli_numbered_duplicate_of` and `review_near_ecoli_number`
+`ambiguous_numbering`, `possible_ecoli_numbered_duplicate_of` (the `related_meid` entry lists the
+same change at the native position), `possible_ecoli_numbered_entry_at_site_of` (E. coli-numbered
+too, but its change is not listed natively) and `review_near_ecoli_number`
 (`related_meid`: the other entry), `cds_leader`, `file_starts_before_start_codon` (informational),
 `file_holds_other_gene`. An issue reports what the sequences show; whether it is a curation error is
 for the curators to decide. `mut_species_aliases.yaml`: how database labels were mapped to species
 (C. jejuni and C. coli are compared as one species).
 
+Some entries have no `mut_entry_changes` row at all: their position was not lifted (ambiguous
+numbering, or an entry that names no position on a sequence). An inner join drops them silently;
+use a left join to keep them.
+
 ```python
 import pandas as pd
-rd = lambda f: pd.read_csv(f"{{f}}.tsv", sep="\\t", keep_default_na=False, na_values=[""])
+rd = lambda f: pd.read_csv(f"{f}.tsv", sep="\\t", keep_default_na=False, na_values=[""])
 db, me, mec, mc, ms = (rd(t) for t in ("databases", "mut_entries", "mut_entry_changes",
                                          "mut_changes", "mut_sites"))
 x = (me.merge(db[["db_id", "db"]], on="db_id").merge(mec, on="meid")
@@ -561,7 +567,15 @@ def export(release, out=None):
     if has_mut:
         # keys and correspondences only: the database content stays out of the export
         from .mutations import public_tables
-        public_tables(mut_src, out, db_ids=dict(zip(tables["databases"]["db"], tables["databases"]["db_id"])))
+        mut_counts = public_tables(mut_src, out,
+                                   db_ids=dict(zip(tables["databases"]["db"], tables["databases"]["db_id"])))
+        mf = json.loads((out / "manifest.json").read_text())
+        if isinstance(mf.get("mutations"), dict):
+            # the release's own tables have one row per database listing; the export merges them
+            mf["mutations"]["tables_scope"] = ("local release (mutations/mutation_*.tsv), one row per "
+                                               "database listing; not the exported tables")
+            mf["mutations"]["export_tables"] = mut_counts
+            (out / "manifest.json").write_text(json.dumps(mf, indent=2, ensure_ascii=False))
         aliases = mut_src / "species_aliases.yaml"
         if not aliases.exists():
             aliases = Path(__file__).with_name("species_aliases.yaml")

@@ -164,7 +164,7 @@ if {k for k, v in lseen.items() if len(v) == 2} != {("43", "K", "T"), ("88", "K"
 # passes the own check). Expected: T201A flagged as a possible duplicate of T220A, T220A not.
 NT = "ACGT"
 eco23 = list("".join(rng.choice(NT) for _ in range(400)))
-eco23[199] = eco23[180] = "T"
+eco23[199] = eco23[180] = eco23[179] = "T"
 eco23 = "".join(eco23)
 sau23 = "".join(rng.choice(NT) for _ in range(20)) + eco23
 D = Path(tempfile.mkdtemp())
@@ -175,8 +175,11 @@ hdr = ("#accession_version@gene_name@gene_symbol:start-stop\tmutation_position\t
 eid, sid = "NC_900001.1@23S_ribosomal_RNA@23S:1-400", "NC_900002.1@23S_ribosomal_RNA@23S:1-420"
 (da / "AMR_DNA-Escherichia.tsv").write_text(hdr + f"{eid}\t200\t23S_T200A\t23S_T200A\tX\tX\t23S\n")
 (da / "AMR_DNA-Escherichia.fa").write_text(f">{eid}\n{eco23}\n")
+# T200G: E. coli-numbered too, but its change (T->G) is not listed at the native position 220,
+# so it has no same-change twin; its number is exactly T220A's E. coli number -> the other type
 (da / "AMR_DNA-Staphylococcus_aureus.tsv").write_text(
-    hdr + f"{sid}\t220\t23S_T220A\t23S_T220A\tX\tX\t23S\n{sid}\t201\t23S_T201A\t23S_T201A\tX\tX\t23S\n")
+    hdr + f"{sid}\t220\t23S_T220A\t23S_T220A\tX\tX\t23S\n{sid}\t201\t23S_T201A\t23S_T201A\tX\tX\t23S\n"
+        + f"{sid}\t200\t23S_T200G\t23S_T200G\tX\tX\t23S\n")
 (da / "AMR_DNA-Staphylococcus_aureus.fa").write_text(f">{sid}\n{sau23}\n")
 run(D / "out", amrfinder=da)
 drows = {r["symbol"]: r for r in csv.DictReader(open(D / "out" / "mutations.tsv", newline=""),
@@ -185,6 +188,8 @@ if "possible_ecoli_numbered_duplicate_of:23S_T220A" not in drows.get("23S_T201A"
     fail.append(f"duplicate: T201A not flagged ({drows.get('23S_T201A', {}).get('issues')!r})")
 if drows.get("23S_T220A", {}).get("issues"):
     fail.append(f"duplicate: T220A flagged ({drows['23S_T220A']['issues']!r})")
+if "possible_ecoli_numbered_entry_at_site_of:23S_T220A" not in drows.get("23S_T200G", {}).get("issues", ""):
+    fail.append(f"duplicate: T200G not flagged ({drows.get('23S_T200G', {}).get('issues')!r})")
 
 # --- protein near-pair (the M. tuberculosis GyrA D89N / D94N situation) -----------------------
 # 'Mycobacterium' GyrA = 7 extra residues + the E. coli-like protein, so own = E. coli + 7; entries
@@ -317,7 +322,9 @@ if got != {"genus": 1, "species": 1}:
 grows = list(csv.DictReader(open(G2 / "out" / "mutations.tsv", newline=""), delimiter="\t"))
 from argeement.mutations import load_species_aliases, species_of  # noqa: E402
 _al = load_species_aliases()
-for lab, want in (("Salmonella isangi", "Salmonella enterica"), ("Salmonella serovars", "Salmonella enterica"),
+for lab, want in (("Klebsiella mutant", "Klebsiella pneumoniae"),
+                  ("Pseudomonas mutant", "Pseudomonas aeruginosa"),
+                  ("Salmonella isangi", "Salmonella enterica"), ("Salmonella serovars", "Salmonella enterica"),
                   ("Salmonella enterica subsp. enterica serovar Typhimurium", "Salmonella enterica"),
                   ("Salmonella bongori", "Salmonella bongori"), ("salmonella", "Salmonella enterica"),
                   ("Neisseria meningititis", "Neisseria meningitidis"),

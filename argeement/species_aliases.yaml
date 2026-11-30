@@ -19,6 +19,12 @@ genus_labels:
 valid_species:
   Salmonella: [enterica, bongori]
 
+# collective labels that name no species ("Klebsiella mutant", "Pseudomonas mutant" in CARD):
+# mapped to the species of the reference sequences behind them
+genus_labels_extra:
+  Klebsiella mutant: Klebsiella pneumoniae
+  Pseudomonas mutant: Pseudomonas aeruginosa
+
 # misspelt species names in the sources -> correct name
 corrections:
   Neisseria meningititis: Neisseria meningitidis
