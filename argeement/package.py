@@ -62,7 +62,7 @@ def package(release, out=None, figures=None, no_diff=False):
     exp = rel / "export"
     stale = not all((exp / f).exists() for f in ("SHA256SUMS", "schema.sql", "LICENSE.md")) or \
         ((rel / "mutations" / "mutation_entries.tsv").exists()
-         and not (exp / "mutations" / "mutation_entries.tsv").exists())
+         and not (exp / "mut_entries.tsv").exists())
     if stale:
         export(rel)          # missing, or written by an earlier version
     out = Path(out) if out else rel / "package"

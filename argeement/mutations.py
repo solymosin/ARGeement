@@ -1362,43 +1362,84 @@ def write_tables(out, rows, info):
 
 
 PUBLIC_TABLES = {
-    "mutation_references": ["ref_key", "db", "ref_id", "species", "gene_key", "seq_type", "numbering",
-                            "strand_turned", "anchor", "species_anchor", "entries"],
-    "mutation_entries": ["mut_id", "ref_key", "genus_site", "genus_change", "species_site", "species_change"],
-    "mutation_issues": ["scope", "id", "db", "type", "related", "note"],
+    "mut_references": ["ref_id", "db_id", "source_id", "species", "gene_key", "seq_type", "numbering",
+                       "strand_turned", "anchor_ref_id", "species_anchor_ref_id", "n_entries"],
+    "mut_sites": ["site_id", "level", "group_name", "gene_key", "seq_type", "anchor_ref_id", "n_databases"],
+    "mut_changes": ["change_id", "change_key", "site_id", "n_databases"],
+    "mut_entries": ["meid", "db_id", "mut_id", "ref_id", "kind"],
+    "mut_entry_changes": ["meid", "change_id"],
+    "mut_issues": ["issue_id", "type", "meid", "ref_id", "related_meid", "note"],
 }
 # notes that carry no database content (evidence, numbering labels, codon counts)
 _NOTE_TYPES = ("stored_reverse_complement", "strand_label_contradicts_sequence", "ambiguous_numbering")
+DB_ORDER = ("amrfinder", "card", "resfinder", "disinfinder", "pointfinder")
 
 
-def public_tables(src, dst):
-    """The exported (public) form of the mutation tables in src: keys and correspondences only,
-    no database content (no symbols, positions, bases, residues, names or sequences). Entries are
-    identified by mut_id, which `argeement mutations` reproduces from one's own copy of the
-    databases; references by ref_id, the databases' own identifiers. Sites and changes are
-    integers valid within the release: entries with the same genus_change (species_change) are
-    the same change at the same lifted position; the same genus_site, the same position."""
+def _h(prefix, *parts):
+    import hashlib
+    return prefix + hashlib.sha256("\t".join(parts).encode()).hexdigest()[:16].upper()
+
+
+def public_tables(src, dst, db_ids=None):
+    """The exported form of the mutation tables in src, normalised like the gene export:
+    integer keys, one row per database entry (repeated listings merged), one row per distinct
+    mutation (mut_changes: lifted position + change, stable change_key), and a link table between
+    them. Keys and correspondences only, no database content (no symbols, positions, bases,
+    residues, names or sequences). db_ids: db -> db_id of the export's databases table."""
     src, dst = Path(src), Path(dst)
     rd = lambda n: list(csv.DictReader(open(src / f"{n}.tsv", newline=""), delimiter="\t"))
-    refs, ents, iss = rd("mutation_references"), rd("mutation_entries"), rd("mutation_issues")
-    keys = {"gs": set(), "gc": set(), "ss": set(), "sc": set()}
+    refs, ents, iss, sites = (rd("mutation_references"), rd("mutation_entries"), rd("mutation_issues"),
+                              rd("mutation_sites"))
+    if db_ids is None:
+        present = {r["db"] for r in refs}
+        db_ids = {d: i for i, d in enumerate([d for d in DB_ORDER if d in present], 1)}
+    ref_id = {k: i for i, k in enumerate(sorted(r["ref_key"] for r in refs), 1)}
+    site_of = {s_["site_id"]: s_ for s_ in sites}
+    site_key = lambda sid: (site_of[sid]["level"], site_of[sid]["group"], site_of[sid]["gene_key"],
+                            site_of[sid]["seq_type"], int(site_of[sid]["lifted_pos"]))
+    site_id = {sid: i for i, sid in enumerate(sorted(site_of, key=site_key), 1)}
+    # distinct mutations: lifted site + change; stable key from the anchor and the change
+    changes = {}
+    links = set()
+    entries = {}
     for e in ents:
-        if e["genus_site"]:
-            keys["gs"].add(e["genus_site"]); keys["gc"].add((e["genus_site"], e["ref"], e["alt"]))
-        if e["species_site"]:
-            keys["ss"].add(e["species_site"]); keys["sc"].add((e["species_site"], e["ref"], e["alt"]))
-    ids = {k: {x: i for i, x in enumerate(sorted(v), 1)} for k, v in keys.items()}
-    out_e = set()
-    for e in ents:
-        out_e.add((e["mut_id"], e["ref_key"],
-                   ids["gs"].get(e["genus_site"], ""), ids["gc"].get((e["genus_site"], e["ref"], e["alt"]), ""),
-                   ids["ss"].get(e["species_site"], ""),
-                   ids["sc"].get((e["species_site"], e["ref"], e["alt"]), "")))
+        entries.setdefault(e["mut_id"], (e["db"], e["ref_key"], e["kind"]))
+        for f in ("genus_site", "species_site"):
+            sid = e[f]
+            if not sid:
+                continue
+            x = site_of[sid]
+            ck = _h("C-", x["level"], x["group"], x["gene_key"], x["seq_type"], x["anchor"],
+                    x["lifted_pos"], e["ref"], e["alt"])
+            changes.setdefault(ck, dict(site=sid, dbs=set()))["dbs"].add(e["db"])
+            links.add((e["mut_id"], ck))
+    change_id = {k: i for i, k in enumerate(sorted(changes), 1)}
+    meid = {m: i for i, m in enumerate(sorted(entries, key=lambda m: (db_ids[entries[m][0]], m)), 1)}
     to_mut = {e["entry_id"]: e["mut_id"] for e in ents}
+    rows = {}
+    rows["mut_references"] = [dict(ref_id=ref_id[r["ref_key"]], db_id=db_ids[r["db"]], source_id=r["ref_id"],
+                                   species=r["species"], gene_key=r["gene_key"], seq_type=r["seq_type"],
+                                   numbering=r["numbering"], strand_turned=r["strand_turned"],
+                                   anchor_ref_id=ref_id.get(r["anchor"], ""),
+                                   species_anchor_ref_id=ref_id.get(r["species_anchor"], ""),
+                                   n_entries=sum(1 for m, v in entries.items() if v[1] == r["ref_key"]))
+                              for r in sorted(refs, key=lambda r: ref_id[r["ref_key"]])]
+    rows["mut_sites"] = [dict(site_id=site_id[sid], level=site_of[sid]["level"], group_name=site_of[sid]["group"],
+                              gene_key=site_of[sid]["gene_key"], seq_type=site_of[sid]["seq_type"],
+                              anchor_ref_id=ref_id.get(site_of[sid]["anchor"], ""),
+                              n_databases=len(site_of[sid]["databases"].split("+")))
+                         for sid in sorted(site_of, key=lambda x: site_id[x])]
+    rows["mut_changes"] = [dict(change_id=change_id[k], change_key=k, site_id=site_id[v["site"]],
+                                n_databases=len(v["dbs"])) for k, v in sorted(changes.items())]
+    rows["mut_entries"] = [dict(meid=meid[m], db_id=db_ids[v[0]], mut_id=m, ref_id=ref_id[v[1]], kind=v[2])
+                           for m, v in sorted(entries.items(), key=lambda kv: meid[kv[0]])]
+    rows["mut_entry_changes"] = [dict(meid=meid[m], change_id=change_id[c])
+                                 for m, c in sorted(links, key=lambda t: (meid[t[0]], change_id[t[1]]))]
     out_i = set()
     for x in iss:
-        i = to_mut.get(x["id"], x["id"]) if x["scope"] == "entry" else x["id"]
-        rel = to_mut.get(x.get("related", ""), "")
+        m = meid.get(to_mut.get(x["id"], "")) if x["scope"] == "entry" else ""
+        r = ref_id.get(x["id"], "") if x["scope"] == "reference" else ""
+        rel = meid.get(to_mut.get(x.get("related", ""), ""), "")
         if x["type"] in _NOTE_TYPES:
             note = x["detail"]
         elif x["type"] in ("cds_leader", "file_starts_before_start_codon"):
@@ -1407,18 +1448,19 @@ def public_tables(src, dst):
             note = "the reference file holds a record of another gene"
         else:
             note = ""
-        out_i.add((x["scope"], i, x["db"], x["type"], rel, note))
+        if x["scope"] == "file":
+            note = f"file {x['id'].split(':', 1)[-1]}: {note}"
+        out_i.add((x["type"], m or "", r or "", rel or "", note))
+    rows["mut_issues"] = [dict(issue_id=i, type=t[0], meid=t[1], ref_id=t[2], related_meid=t[3], note=t[4])
+                          for i, t in enumerate(sorted(out_i, key=lambda t: (t[0], str(t[1]).zfill(9),
+                                                                              str(t[2]).zfill(9), t[4])), 1)]
     dst.mkdir(parents=True, exist_ok=True)
-    for name, data in (("mutation_references", [{k: r[k] for k in PUBLIC_TABLES["mutation_references"]}
-                                                 for r in refs]),
-                       ("mutation_entries", [dict(zip(PUBLIC_TABLES["mutation_entries"], t)) for t in sorted(out_e)]),
-                       ("mutation_issues", [dict(zip(PUBLIC_TABLES["mutation_issues"], t))
-                                            for t in sorted(out_i, key=lambda t: (t[3], t[2], t[1], t[4]))])):
+    for name, cols in PUBLIC_TABLES.items():
         with open(dst / f"{name}.tsv", "w", newline="") as fh:
-            w = csv.DictWriter(fh, fieldnames=PUBLIC_TABLES[name], delimiter="\t", lineterminator="\n")
+            w = csv.DictWriter(fh, fieldnames=cols, delimiter="\t", lineterminator="\n")
             w.writeheader()
-            w.writerows(data)
-    return {n: sum(1 for _ in open(dst / f"{n}.tsv")) - 1 for n in PUBLIC_TABLES}
+            w.writerows(rows[name])
+    return {n: len(v) for n, v in rows.items()}
 
 
 def reset():

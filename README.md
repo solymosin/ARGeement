@@ -53,7 +53,7 @@ overrides this, e.g. after changing a threshold).
    the higher bit score) is used in both directions.
 5. **Relations and clusters**: see below.
 6. **Point mutations** (`argeement mutations`, separate from the gene mapping): see
-   [Point-mutation correspondence](#point-mutation-correspondence-mutations).
+   [Point-mutation correspondence](#point-mutation-correspondence-mut_-tables).
 
 ## Relation types
 
@@ -96,7 +96,7 @@ do not chain together. `family_label` is the curated NCBI family: directly for A
 A `homolog` relation in practice means *no counterpart*; reporting the name of a distant homologue
 can be misleading.
 
-## Point-mutation correspondence (`mutations/`)
+## Point-mutation correspondence (`mut_*` tables)
 
 Resistance-conferring point mutations of AMRFinderPlus (`AMRProt-mutation.tsv`, `AMR_DNA-*`),
 CARD (protein variant and rRNA gene variant models) and PointFinder are matched by position, not by
@@ -122,11 +122,13 @@ reference files that hold another gene) are listed with each release.
 
 The release (`releases/<profile>/<run>/mutations/`) holds the full tables: `mutations.tsv`,
 `mutation_references.tsv`, `mutation_entries.tsv`, `mutation_sites.tsv`, `mutation_issues.tsv`,
-`ref_pairs.tsv`, `summary.md`. The public export (`export/mutations/`) holds **keys and
-correspondences only, no database content**: references by the databases' own identifiers
-(`ref_id`), entries by `mut_id` (a hash of the entry, reproduced by running the module on one's own
-copy of the databases), and which entries share a lifted position and change, with the issues
-found; no symbols, positions, bases, names or sequences. Switch the
+`ref_pairs.tsv`, `summary.md`. The public export adds normalised `mut_*` tables to the gene tables,
+in the same schema (`schema.sql`, loadable into SQLite with the README example): references by the
+databases' own identifiers (`source_id`), database entries by `mut_id` (a hash of the entry,
+reproduced by running the module on one's own copy of the databases), **distinct mutations**
+(`mut_changes`: lifted position + change, like `proteins` for the genes) and the links between
+entries and mutations, with the issues found. **Keys and correspondences only, no database
+content**: no symbols, positions, bases, names or sequences. Switch the
 module off with `mutations: enabled: false` in `config.yaml`. Run it on its own with
 
 ```bash
@@ -226,7 +228,7 @@ protein pair) refer to each other by integer keys only, and `schema.sql` defines
 their primary and foreign keys, so the export can be loaded into SQLite as it is. The integer keys
 are valid within one release; across releases, entries are linked by `db` and `entry_id`, proteins
 by `prot_id` and families by `family_cluster`. The export also holds `manifest.json`, `README.md`
-(schema and example code), the point-mutation tables in `mutations/` and `SHA256SUMS`. Every row of `mappings.tsv` can be reconstructed from
+(schema and example code), the point-mutation tables (`mut_*.tsv`) and `SHA256SUMS`. Every row of `mappings.tsv` can be reconstructed from
 the export.
 
 ## Publication: Zenodo and GitHub Pages

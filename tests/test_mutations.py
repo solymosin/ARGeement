@@ -389,45 +389,64 @@ for e in ent:
 if {sites_t[e["genus_site"]]["databases"] for e in ent if e["genus_site"]} != {"amrfinder+card+pointfinder"}:
     fail.append(f"mutation_sites: {sorted(v['databases'] for v in sites_t.values())}")
 
-# --- public tables: keys and correspondences only -------------------------------------------
+# --- public tables: normalised, keys and correspondences only ---------------------------------
 from argeement.mutations import PUBLIC_TABLES, mut_id, public_tables  # noqa: E402
+
+
+def pub_rows(d, n):
+    return list(csv.DictReader(open(d / f"{n}.tsv", newline=""), delimiter="\t"))
+
+
 for src in (out, L / "out", D / "out", P2 / "out", S2 / "out"):
     pub = src.parent / "public"
     public_tables(src, pub)
     full = list(csv.DictReader(open(src / "mutation_entries.tsv", newline=""), delimiter="\t"))
-    for name, cols in PUBLIC_TABLES.items():
-        got = list(csv.DictReader(open(pub / f"{name}.tsv", newline=""), delimiter="\t"))
-        if got and list(got[0]) != cols:
-            fail.append(f"public {name}: columns {list(got[0])}")
-    # search everything except the hash columns (a symbol made of hex characters only, e.g. D63A,
-    # can occur inside a hash by chance)
-    text = ""
-    for n in PUBLIC_TABLES:
-        for row in csv.DictReader(open(pub / f"{n}.tsv", newline=""), delimiter="\t"):
-            text += "\t".join(v for k, v in row.items() if k not in ("mut_id", "related")
-                              and not (k == "id" and v.startswith("M-"))) + "\n"
-    for e in full:                                   # no notation of any entry leaks out
+    t = {n: pub_rows(pub, n) for n in PUBLIC_TABLES}
+    for n, cols in PUBLIC_TABLES.items():
+        if t[n] and list(t[n][0]) != cols:
+            fail.append(f"public {n}: columns {list(t[n][0])}")
+    # no notation of any entry leaks out (hash columns excluded: hex symbols can occur by chance)
+    text = "".join("\t".join(v for k, v in r.items() if k not in ("mut_id", "change_key")) + "\n"
+                   for n in PUBLIC_TABLES for r in t[n])
+    for e in full:
         if e["symbol"] and e["symbol"] in text:
             fail.append(f"public tables of {src.parent.name} contain the symbol {e['symbol']}")
             break
-    pe = list(csv.DictReader(open(pub / "mutation_entries.tsv", newline=""), delimiter="\t"))
-    if {x["mut_id"] for x in pe} != {e["mut_id"] for e in full}:
-        fail.append(f"public entries of {src.parent.name}: mut_id set differs")
-    for x in csv.DictReader(open(pub / "mutation_issues.tsv", newline=""), delimiter="\t"):
-        if x["related"] and x["related"] not in {e["mut_id"] for e in full}:
-            fail.append(f"public issue related {x['related']} unknown")
-# the same change in three databases shares one genus_change; mut_id is reproducible
-pe = list(csv.DictReader(open(T / "public" / "mutation_entries.tsv", newline=""), delimiter="\t"))
-if sorted(Counter(x["genus_change"] for x in pe).values()) != [3, 3]:
-    fail.append(f"public genus_change groups: {Counter(x['genus_change'] for x in pe)}")
+    # keys: unique, complete, and every reference resolves
+    me = {r["meid"]: r for r in t["mut_entries"]}
+    if len(me) != len(t["mut_entries"]) or {r["mut_id"] for r in me.values()} != {e["mut_id"] for e in full}:
+        fail.append(f"public mut_entries of {src.parent.name}: keys")
+    refs_ = {r["ref_id"] for r in t["mut_references"]}
+    sites_ = {r["site_id"] for r in t["mut_sites"]}
+    ch_ = {r["change_id"]: r for r in t["mut_changes"]}
+    bad = [r for r in t["mut_entries"] if r["ref_id"] not in refs_] + \
+          [r for r in t["mut_changes"] if r["site_id"] not in sites_] + \
+          [r for r in t["mut_entry_changes"] if r["meid"] not in me or r["change_id"] not in ch_] + \
+          [r for r in t["mut_issues"] if (r["meid"] and r["meid"] not in me) or
+           (r["related_meid"] and r["related_meid"] not in me) or (r["ref_id"] and r["ref_id"] not in refs_)] + \
+          [r for r in t["mut_references"] if (r["anchor_ref_id"] and r["anchor_ref_id"] not in refs_)]
+    if bad:
+        fail.append(f"public tables of {src.parent.name}: unresolved keys {bad[:2]}")
+# the same change in three databases: one distinct mutation per level, linked to three entries
+t = {n: pub_rows(T / "public", n) for n in PUBLIC_TABLES}
+site_level = {r["site_id"]: r["level"] for r in t["mut_sites"]}
+genus3 = [c for c in t["mut_changes"] if site_level[c["site_id"]] == "genus" and c["n_databases"] == "3"]
+links = Counter(r["change_id"] for r in t["mut_entry_changes"])
+if len(genus3) != 2 or any(links[c["change_id"]] != 3 for c in genus3):
+    fail.append(f"public mut_changes: {genus3}, links {dict(links)}")
 if any(r["mut_id"] != mut_id(r) for r in rows):
     fail.append("mut_id not reproducible from the row")
-dpub = list(csv.DictReader(open(D / "public" / "mutation_issues.tsv", newline=""), delimiter="\t"))
-dup = [x for x in dpub if x["type"] == "possible_ecoli_numbered_duplicate_of"]
+# a duplicate issue points to the entry it seems to copy
+dt = {n: pub_rows(D / "public", n) for n in PUBLIC_TABLES}
+by_meid = {r["meid"]: r["mut_id"] for r in dt["mut_entries"]}
 want_rel = {r["symbol"]: r["mut_id"] for r in csv.DictReader(open(D / "out" / "mutations.tsv", newline=""),
                                                               delimiter="\t")}
-if [x["related"] for x in dup] != [want_rel["23S_T220A"]]:
+dup = [x for x in dt["mut_issues"] if x["type"] == "possible_ecoli_numbered_duplicate_of"]
+if [(by_meid[x["meid"]], by_meid[x["related_meid"]]) for x in dup] != [(want_rel["23S_T201A"], want_rel["23S_T220A"])]:
     fail.append(f"public duplicate issue: {dup}")
+# repeated listings of one entry are merged: one row per mut_id
+if len({r["mut_id"] for r in t["mut_entries"]}) != len(t["mut_entries"]):
+    fail.append("public mut_entries: repeated mut_id")
 
 if b"\r\n" in (out / "mutations.tsv").read_bytes():
     fail.append("mutations.tsv has CRLF line endings")

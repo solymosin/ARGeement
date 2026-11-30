@@ -12,8 +12,11 @@ LICENSE.md          – licence of the data (CC-BY 4.0) and terms of the source 
 manifest.json       – versions, parameters
 README.md           – schema and usage
 DATABASES.md        – content report (if available)
-mutations/          – point-mutation correspondence tables (if the release has them; own README)
-SHA256SUMS          – checksums (files in mutations/ with their relative path)
+mut_*.tsv           – point-mutation correspondence (if the release has it): references,
+                      lifted sites, distinct mutations, database entries, entry-mutation links,
+                      issues; keys only, no database content
+mut_species_aliases.yaml – the label-to-species table of the mutation liftover
+SHA256SUMS          – checksums
 
 The integer keys are assigned per release (in the order of the stable identifiers) and are not
 stable across releases; the stable identifiers are `prot_id`, `family_cluster` and
@@ -43,6 +46,8 @@ LINKS = {
                   "as in the `*.fsa` files and the `Gene_accession no.` column of `phenotypes.txt`."),
     "disinfinder": ("DisinFinder", "`entry_id` = FASTA identifier, as in `disinfectants.fsa` and "
                     "`phenotypes.txt` (same format as ResFinder)."),
+    "pointfinder": ("PointFinder", "point mutations only (`mut_*` tables): `source_id` = "
+                    "`<species>/<gene>`, the directory and file name of the reference in pointfinder_db."),
 }
 
 SCHEMA = """-- ARGeement export: table definitions (SQLite). Every table is a TSV file with a header row;
@@ -121,8 +126,75 @@ CREATE TABLE relations (
 );
 """
 
+MUT_SCHEMA = """
+-- Point-mutation correspondence. Keys and correspondences only: no mutation symbols, positions,
+-- bases, residues or sequences. After .import, also:
+--   UPDATE mut_references SET anchor_ref_id = NULLIF(anchor_ref_id, ''),
+--          species_anchor_ref_id = NULLIF(species_anchor_ref_id, ''), species = NULLIF(species, ''),
+--          numbering = NULLIF(numbering, ''), strand_turned = NULLIF(strand_turned, '');
+--   UPDATE mut_sites SET anchor_ref_id = NULLIF(anchor_ref_id, '');
+--   UPDATE mut_issues SET meid = NULLIF(meid, ''), ref_id = NULLIF(ref_id, ''),
+--          related_meid = NULLIF(related_meid, ''), note = NULLIF(note, '');
+
+CREATE TABLE mut_references (
+    ref_id                INTEGER PRIMARY KEY,
+    db_id                 INTEGER NOT NULL REFERENCES databases (db_id),
+    source_id             TEXT NOT NULL,
+    species               TEXT,
+    gene_key              TEXT NOT NULL,
+    seq_type              TEXT NOT NULL,
+    numbering             TEXT,
+    strand_turned         TEXT,
+    anchor_ref_id         INTEGER REFERENCES mut_references (ref_id),
+    species_anchor_ref_id INTEGER REFERENCES mut_references (ref_id),
+    n_entries             INTEGER NOT NULL,
+    UNIQUE (db_id, source_id)
+);
+
+CREATE TABLE mut_sites (
+    site_id       INTEGER PRIMARY KEY,
+    level         TEXT NOT NULL CHECK (level IN ('genus', 'species')),
+    group_name    TEXT NOT NULL,
+    gene_key      TEXT NOT NULL,
+    seq_type      TEXT NOT NULL,
+    anchor_ref_id INTEGER REFERENCES mut_references (ref_id),
+    n_databases   INTEGER NOT NULL
+);
+
+CREATE TABLE mut_changes (
+    change_id   INTEGER PRIMARY KEY,
+    change_key  TEXT NOT NULL UNIQUE,
+    site_id     INTEGER NOT NULL REFERENCES mut_sites (site_id),
+    n_databases INTEGER NOT NULL
+);
+
+CREATE TABLE mut_entries (
+    meid    INTEGER PRIMARY KEY,
+    db_id   INTEGER NOT NULL REFERENCES databases (db_id),
+    mut_id  TEXT NOT NULL UNIQUE,
+    ref_id  INTEGER NOT NULL REFERENCES mut_references (ref_id),
+    kind    TEXT NOT NULL
+);
+
+CREATE TABLE mut_entry_changes (
+    meid      INTEGER NOT NULL REFERENCES mut_entries (meid),
+    change_id INTEGER NOT NULL REFERENCES mut_changes (change_id),
+    PRIMARY KEY (meid, change_id)
+);
+
+CREATE TABLE mut_issues (
+    issue_id     INTEGER PRIMARY KEY,
+    type         TEXT NOT NULL,
+    meid         INTEGER REFERENCES mut_entries (meid),
+    ref_id       INTEGER REFERENCES mut_references (ref_id),
+    related_meid INTEGER REFERENCES mut_entries (meid),
+    note         TEXT
+);
+"""
+
 # table name -> file, in an order that satisfies the foreign keys
 TABLES = ["databases", "relation_types", "families", "proteins", "entries", "relations"]
+MUT_TABLES = ["mut_references", "mut_sites", "mut_changes", "mut_entries", "mut_entry_changes", "mut_issues"]
 
 README = """# ARGeement mapping – release `{release}`
 
@@ -265,14 +337,17 @@ best = best.merge(rd("relation_types")[["relation_id", "relation"]], on="relatio
 print(best[["entry_id_a", "name_a", "entry_id_b", "name_b", "relation", "n_diff"]].to_string(index=False))
 ```
 
-## Example: loading into SQLite
+{mutation_section}## Example: loading into SQLite
 
 ```python
-import sqlite3, pandas as pd
+import os, sqlite3, pandas as pd
 con = sqlite3.connect("argeement.sqlite")
 con.executescript(open("schema.sql").read())
 con.execute("PRAGMA foreign_keys = ON")
-for t in ["databases", "relation_types", "families", "proteins", "entries", "relations"]:
+for t in ["databases", "relation_types", "families", "proteins", "entries", "relations",
+          "mut_references", "mut_sites", "mut_changes", "mut_entries", "mut_entry_changes", "mut_issues"]:
+    if not os.path.exists(f"{{t}}.tsv"):
+        continue
     pd.read_csv(f"{{t}}.tsv", sep="\\t", keep_default_na=False, na_values=[""]) \\
       .to_sql(t, con, if_exists="append", index=False)
 con.commit()
@@ -288,62 +363,60 @@ contain only ARO accessions and terms (CC-BY 4.0), no sequences or other CARD ma
 Generated by ARGeement {argeement}.
 """
 
+MUT_README = """## Point mutations: which entries describe the same mutation
 
-MUTATION_TABLES = ("mutation_references.tsv", "mutation_entries.tsv", "mutation_issues.tsv")
+Point-mutation entries of AMRFinderPlus, CARD and PointFinder, each checked on its own reference
+sequence and carried over (lifted) by sequence alignment onto one anchor reference per gene, within
+each genus and within each species. **Keys and correspondences only, no database content**: no
+mutation symbols, positions, bases, residues, names or sequences; the content stays with the
+databases and their licences.
 
-MUTATION_README = """# ARGeement – point-mutation correspondence
-
-Which point-mutation entries of AMRFinderPlus, CARD and PointFinder describe the same mutation.
-Each entry was checked on its own reference sequence and its position carried over (lifted) by
-sequence alignment onto one anchor reference per gene, within each genus and within each species.
-
-These tables hold **keys and correspondences only, no database content**: no mutation symbols,
-positions, bases, residues, names or sequences. The content stays with the databases and their
-licences; the tables link to it.
-
-| File | One row per | Columns |
+| Table | One row per | Like |
 |---|---|---|
-| `mutation_references.tsv` | reference sequence of a database | `ref_key`, `db`, `ref_id`, `species`, `gene_key`, `seq_type`, `numbering`, `strand_turned`, `anchor` → ref_key, `species_anchor` → ref_key, `entries` |
-| `mutation_entries.tsv` | entry (an entry with several alternatives has one key per alternative) | `mut_id`, `ref_key` → references, `genus_site`, `genus_change`, `species_site`, `species_change` |
-| `mutation_issues.tsv` | finding about an entry or a reference | `scope` (entry / reference / file), `id` → mut_id or ref_key, `db`, `type`, `related` → mut_id, `note` |
-| `species_aliases.yaml` | – | how database labels were mapped to species |
+| `mut_references` | reference sequence of a database (`source_id`: ARO accession, AMRFinderPlus protein accession or rRNA record `accession@gene@symbol:start-stop`, PointFinder `<species>/<gene>`) | – |
+| `mut_sites` | lifted position, at genus or species level, on an anchor reference | – |
+| `mut_changes` | **distinct mutation** (lifted position + change); `change_key` is stable for the same database versions | `proteins` |
+| `mut_entries` | database entry (repeated listings merged); `mut_id` stable | `entries` |
+| `mut_entry_changes` | entry ↔ mutation (one row per level reached) | – |
+| `mut_issues` | finding about an entry (`meid`) or a reference (`ref_id`) | `entries.issues` |
 
-**Linking to the databases.** `ref_id` is the database's own identifier of the reference: the ARO
-accession of the CARD model, the AMRFinderPlus protein accession or rRNA record
-(`accession@gene@symbol:start-stop`, as in `AMR_DNA-<taxgroup>.tsv`), the PointFinder
-`<species>/<gene>` file. This needs no software. `mut_id` identifies one entry: `M-` and the first
-16 hexadecimal digits (upper case) of the SHA-256 of `db`, `ref_id`, the entry's notation in the
-database, the alternative and the entry kind, joined by tabs. Running
-`python -m argeement mutations` on one's own copy of the same database versions (see
-`../manifest.json`) writes `mutations.tsv` with `mut_id` beside every entry's full content.
+Entries that share a `change_id` describe the same mutation; `mut_changes.n_databases` says in how
+many databases it occurs. `mut_id` = `M-` and the first 16 hexadecimal digits (upper case) of the
+SHA-256 of db, `source_id`, the entry's notation in the database, the alternative and the entry kind,
+joined by tabs; `python -m argeement mutations` on one's own copy of the same database versions
+writes `mutations.tsv` with `mut_id` beside every entry's full content. Linking by `source_id`
+needs no software.
 
-**Correspondence.** Entries with the same `genus_change` (or `species_change`) are the same change
-at the same lifted position; the same `genus_site`, the same position (any change). The integers
-are valid within this release only; `mut_id` and `ref_id` are stable across releases of the same
-database versions. A `mut_id` may appear in more than one row if the entry reaches more than one
-site. Empty fields: not lifted.
+`numbering`: `own`; `offset:+k`; `cds_leader:+k` (the file starts k codons before the start codon);
+`ecoli` (E. coli homologue numbers); `anchor`; `own|ecoli`; `ambiguous:a|b` (tied readings on
+different residues, not lifted); `unresolved`. Issue types: `stored_reverse_complement`,
+`strand_label_contradicts_sequence`, `alt_in_ref` (the reference already carries the alternative),
+`ambiguous_numbering`, `possible_ecoli_numbered_duplicate_of` and `review_near_ecoli_number`
+(`related_meid`: the other entry), `cds_leader`, `file_starts_before_start_codon` (informational),
+`file_holds_other_gene`. An issue reports what the sequences show; whether it is a curation error is
+for the curators to decide. `mut_species_aliases.yaml`: how database labels were mapped to species
+(C. jejuni and C. coli are compared as one species).
 
-**`numbering`** (how the positions of a reference's entries relate to its sequence): `own`;
-`offset:+k`; `cds_leader:+k` (the file starts k codons before the start codon); `ecoli` (E. coli
-homologue numbers); `anchor`; `own|ecoli` (both fit); `ambiguous:a|b` (tied readings on different
-residues; not lifted); `unresolved`.
+```python
+import pandas as pd
+rd = lambda f: pd.read_csv(f"{{f}}.tsv", sep="\\t", keep_default_na=False, na_values=[""])
+db, me, mec, mc, ms = (rd(t) for t in ("databases", "mut_entries", "mut_entry_changes",
+                                         "mut_changes", "mut_sites"))
+x = (me.merge(db[["db_id", "db"]], on="db_id").merge(mec, on="meid")
+       .merge(mc[["change_id", "site_id"]], on="change_id").merge(ms[["site_id", "level"]], on="site_id"))
+g = x[x.level == "genus"]
+# distinct mutations listed by all three databases, and the entries behind them
+three = g.groupby("change_id")["db"].nunique().loc[lambda n: n == 3].index
+print(len(three), "mutations in all three databases")
+print(g[g.change_id.isin(three)].sort_values("change_id")[["change_id", "db", "mut_id"]].head(9))
+```
 
-**Issue types.** `stored_reverse_complement` (rRNA record stored on the other strand than the
-gene; the tool reads the stored strand), `strand_label_contradicts_sequence` (CARD strand label
-opposite to the sequence), `alt_in_ref` (the reference already carries the alternative at the
-stated position), `ambiguous_numbering`, `possible_ecoli_numbered_duplicate_of` (`related`: the
-entry it seems to copy, written with the E. coli number), `review_near_ecoli_number` (protein entry
-within two residues of the E. coli number of the `related` entry with the same change; for manual
-review, often a real neighbouring mutation), `cds_leader` (the entries use protein numbering, the
-tool counts codons from the file start), `file_starts_before_start_codon` (informational),
-`file_holds_other_gene`. An issue reports what the sequences show; whether it is a curation error
-is for the database curators to decide.
-
-**Limits.** A wrongly numbered entry whose position happens to carry the stated base passes the
-reference check (often, with four bases); positions are also judged by the pattern of the other
-entries of the reference. AMRFinderPlus and PointFinder label some groups by genus only;
-`species_aliases.yaml` maps them to species, and C. jejuni / C. coli are compared as one species.
 """
+
+
+MUTATION_TABLES = ("mutation_references.tsv", "mutation_entries.tsv", "mutation_issues.tsv",
+                   "mutation_sites.tsv")
+
 
 
 def _sha256(path):
@@ -399,7 +472,11 @@ def export(release, out=None):
     tables = {}
 
     # ------------------------------------------------------------ databases
-    dbs = [d for d in LINKS if d in set(e["db"])] + sorted(set(e["db"]) - set(LINKS))
+    present = set(e["db"])
+    mref = rel / "mutations" / "mutation_references.tsv"
+    if mref.exists():          # databases that enter only through the point mutations (PointFinder)
+        present |= set(pd.read_csv(mref, sep="\t", dtype=str, usecols=["db"])["db"])
+    dbs = [d for d in LINKS if d in present] + sorted(present - set(LINKS))
     db_id = {d: i for i, d in enumerate(dbs, start=1)}
     tables["databases"] = pd.DataFrame(dict(
         db_id=list(db_id.values()), db=dbs,
@@ -477,17 +554,18 @@ def export(release, out=None):
     mut_src = rel / "mutations"
     has_mut = all((mut_src / f).exists() for f in MUTATION_TABLES) and \
         "mut_id" in (mut_src / "mutation_entries.tsv").read_text().split("\n", 1)[0]
-    if (out / "mutations").exists():
-        shutil.rmtree(out / "mutations")
+    for old in list(out.glob("mut_*")) + ([out / "mutations"] if (out / "mutations").exists() else []):
+        shutil.rmtree(old) if old.is_dir() else old.unlink()
     if has_mut:
         # keys and correspondences only: the database content stays out of the export
         from .mutations import public_tables
-        public_tables(mut_src, out / "mutations")
-        aliases = Path(__file__).with_name("species_aliases.yaml")
-        if (mut_src / "species_aliases.yaml").exists():
-            aliases = mut_src / "species_aliases.yaml"
-        shutil.copy(aliases, out / "mutations" / "species_aliases.yaml")
-        (out / "mutations" / "README.md").write_text(MUTATION_README, encoding="utf-8")
+        public_tables(mut_src, out, db_ids=dict(zip(tables["databases"]["db"], tables["databases"]["db_id"])))
+        aliases = mut_src / "species_aliases.yaml"
+        if not aliases.exists():
+            aliases = Path(__file__).with_name("species_aliases.yaml")
+        shutil.copy(aliases, out / "mut_species_aliases.yaml")
+        with open(out / "schema.sql", "a", encoding="utf-8") as fh:
+            fh.write(MUT_SCHEMA)
     known = [d for d in dbs if d in LINKS]
     (out / "README.md").write_text(README.format(
         release=rel.resolve().name,
@@ -499,9 +577,15 @@ def export(release, out=None):
         fp=p["same_family_pident"], fc=p["same_family_cov"],
         sp=round(p["search_min_seq_id"] * 100), sc=p["search_min_cov"], topk=p["top_k_weak"],
         argeement=man.get("argeement_version", "?"),
-        mutation_files=("| `mutations/` | – | which point-mutation entries of AMRFinderPlus, CARD and "
-                        "PointFinder correspond (keys only, no database content; own `README.md`) |\n")
-        if has_mut else ""), encoding="utf-8")
+        mutation_files=("| `mut_references.tsv` | reference sequence of a database (point mutations) | `ref_id`, `db_id` → databases, `source_id`, `species`, `gene_key`, `seq_type`, `numbering`, `strand_turned`, `anchor_ref_id` → mut_references, `species_anchor_ref_id` → mut_references, `n_entries` |\n"
+                        "| `mut_sites.tsv` | lifted position (genus or species level) | `site_id`, `level`, `group_name`, `gene_key`, `seq_type`, `anchor_ref_id` → mut_references, `n_databases` |\n"
+                        "| `mut_changes.tsv` | distinct mutation (lifted position + change) | `change_id`, `change_key`, `site_id` → mut_sites, `n_databases` |\n"
+                        "| `mut_entries.tsv` | point-mutation entry of a database | `meid`, `db_id` → databases, `mut_id`, `ref_id` → mut_references, `kind` |\n"
+                        "| `mut_entry_changes.tsv` | entry–mutation link | `meid` → mut_entries, `change_id` → mut_changes |\n"
+                        "| `mut_issues.tsv` | finding about an entry or a reference | `issue_id`, `type`, `meid` → mut_entries, `ref_id` → mut_references, `related_meid` → mut_entries, `note` |\n"
+                        "| `mut_species_aliases.yaml` | – | label-to-species table of the mutation liftover |\n")
+        if has_mut else "",
+        mutation_section=MUT_README if has_mut else ""), encoding="utf-8")
 
     files = sorted((f for f in out.rglob("*") if f.is_file() and f.name != "SHA256SUMS"),
                    key=lambda f: f.relative_to(out).as_posix())

@@ -56,17 +56,31 @@ test -f releases/pinned/latest/config.yaml
 test -f releases/pinned/latest/inventory_pointfinder.json
 test -f releases/pinned/latest/mutations/mutations.tsv          # mutation module (step 1)
 grep -q '"mutations"' releases/pinned/latest/manifest.json
-# the public export carries the mutation correspondence tables, with checksums
-for f in mutation_references.tsv mutation_entries.tsv mutation_issues.tsv \
-         species_aliases.yaml README.md; do
-    test -f releases/pinned/latest/export/mutations/$f
-    grep -q "  mutations/$f\$" releases/pinned/latest/export/SHA256SUMS
+# the public export carries the point-mutation correspondence tables, in the same schema
+E=releases/pinned/latest/export
+for f in mut_references mut_sites mut_changes mut_entries mut_entry_changes mut_issues; do
+    test -f $E/$f.tsv
+    grep -q "  $f.tsv\$" $E/SHA256SUMS
 done
-(cd releases/pinned/latest/export && sha256sum --quiet -c SHA256SUMS)
-grep -q 'mutations/' releases/pinned/latest/export/README.md
-# keys only: the public entry table carries no database content
-test "$(head -1 releases/pinned/latest/export/mutations/mutation_entries.tsv)" = \
-     "$(printf 'mut_id\tref_key\tgenus_site\tgenus_change\tspecies_site\tspecies_change')"
+test -f $E/mut_species_aliases.yaml
+(cd $E && sha256sum --quiet -c SHA256SUMS)
+grep -q 'mut_changes' $E/README.md
+grep -q 'CREATE TABLE mut_changes' $E/schema.sql
+test "$(head -1 $E/mut_entries.tsv)" = "$(printf 'meid\tdb_id\tmut_id\tref_id\tkind')"
+# the whole export loads into SQLite with every foreign key resolved (the README example)
+(cd $E && python3 - <<'PYEOF'
+import os, sqlite3, pandas as pd
+con = sqlite3.connect(":memory:")
+con.executescript(open("schema.sql").read())
+con.execute("PRAGMA foreign_keys = ON")
+for t in ["databases", "relation_types", "families", "proteins", "entries", "relations",
+          "mut_references", "mut_sites", "mut_changes", "mut_entries", "mut_entry_changes", "mut_issues"]:
+    pd.read_csv(f"{t}.tsv", sep="\t", keep_default_na=False, na_values=[""]).to_sql(t, con, if_exists="append", index=False)
+assert not con.execute("PRAGMA foreign_key_check").fetchall(), "foreign key violation"
+n = con.execute("SELECT count(*) FROM mut_entries").fetchone()[0]
+assert n > 0 and con.execute("SELECT count(*) FROM databases WHERE db = 'pointfinder'").fetchone()[0] == 1
+PYEOF
+)
 grep -q "PointFinder" releases/pinned/latest/DATABASES.md
 grep -q "1 AMR_DNA-\* files" releases/pinned/latest/DATABASES.md          # copied from the local source
 grep -q '"disinfinder": "2.0.1 (git 09fc831)"' releases/pinned/latest/manifest.json
