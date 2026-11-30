@@ -427,6 +427,32 @@ for src in (out, L / "out", D / "out", P2 / "out", S2 / "out"):
           [r for r in t["mut_references"] if (r["anchor_ref_id"] and r["anchor_ref_id"] not in refs_)]
     if bad:
         fail.append(f"public tables of {src.parent.name}: unresolved keys {bad[:2]}")
+# the tables load into SQLite with the export's schema, foreign keys on, whatever the row order
+# (self-references of mut_references: an anchor may come after the references that use it)
+import sqlite3  # noqa: E402
+from argeement.export import MUT_SCHEMA  # noqa: E402
+for src in (out, S2 / "out"):
+    pub = src.parent / "public"
+    con = sqlite3.connect(":memory:")
+    con.executescript("CREATE TABLE databases (db_id INTEGER PRIMARY KEY, db TEXT);" + MUT_SCHEMA)
+    con.executemany("INSERT INTO databases VALUES (?, ?)", [(1, "amrfinder"), (2, "card"), (3, "pointfinder")])
+    con.commit()                               # PRAGMA foreign_keys has no effect inside a transaction
+    con.execute("PRAGMA foreign_keys = ON")
+    if con.execute("PRAGMA foreign_keys").fetchone()[0] != 1:
+        fail.append("SQLite: foreign keys could not be switched on")
+    try:
+        with con:
+            for n, cols in PUBLIC_TABLES.items():
+                rs = pub_rows(pub, n)
+                if n == "mut_references":
+                    rs = rs[::-1]
+                con.executemany(f"INSERT INTO {n} ({','.join(cols)}) VALUES ({','.join('?' * len(cols))})",
+                                [[None if r[c] == "" else r[c] for c in cols] for r in rs])
+        if con.execute("PRAGMA foreign_key_check").fetchall():
+            fail.append(f"SQLite load of {src.parent.name}: foreign key violations")
+    except sqlite3.IntegrityError as exc:
+        fail.append(f"SQLite load of {src.parent.name}: {exc}")
+
 # the same change in three databases: one distinct mutation per level, linked to three entries
 t = {n: pub_rows(T / "public", n) for n in PUBLIC_TABLES}
 site_level = {r["site_id"]: r["level"] for r in t["mut_sites"]}

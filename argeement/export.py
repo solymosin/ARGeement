@@ -145,8 +145,10 @@ CREATE TABLE mut_references (
     seq_type              TEXT NOT NULL,
     numbering             TEXT,
     strand_turned         TEXT,
-    anchor_ref_id         INTEGER REFERENCES mut_references (ref_id),
-    species_anchor_ref_id INTEGER REFERENCES mut_references (ref_id),
+    -- references within the table: checked at the end of the transaction, so the row order of
+    -- the file (or of an import tool) does not matter
+    anchor_ref_id         INTEGER REFERENCES mut_references (ref_id) DEFERRABLE INITIALLY DEFERRED,
+    species_anchor_ref_id INTEGER REFERENCES mut_references (ref_id) DEFERRABLE INITIALLY DEFERRED,
     n_entries             INTEGER NOT NULL,
     UNIQUE (db_id, source_id)
 );
