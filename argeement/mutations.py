@@ -1039,12 +1039,18 @@ def flag_ecoli_duplicates(by_ref, chosen, numbering, ecoli, info, min_offset=5, 
             if not cands:
                 continue
             # the nearest candidate wins; at the same distance the one with the same change
-            d, alt_differs, _, y, ey = min(cands, key=lambda c: c[:3])
-            # a different change counts only at an exact number match, and only on nucleotide
+            # A different change counts only at an exact number match, and only on nucleotide
             # references: with four bases a matching base is weak evidence, with twenty residues
-            # the pair is more likely two real neighbouring mutations
-            if alt_differs and (d != 0 or x["seq_type"] != "nucleotide"):
+            # the pair is more likely two real neighbouring mutations. So on proteins the choice
+            # is made among the same-change candidates alone, otherwise a nearer candidate with
+            # another change would hide a same-change one further away.
+            if x["seq_type"] != "nucleotide":
+                cands = [c for c in cands if not c[1]]
+            else:
+                cands = [c for c in cands if not c[1] or c[0] == 0]
+            if not cands:
                 continue
+            d, alt_differs, _, y, ey = min(cands, key=lambda c: c[:3])
             if x["seq_type"] == "nucleotide":
                 kind = ("possible_ecoli_numbered_entry_at_site_of" if alt_differs
                         else "possible_ecoli_numbered_duplicate_of")

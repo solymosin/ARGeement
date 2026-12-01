@@ -215,11 +215,14 @@ if any(r["issues"] for r in prows):
     fail.append(f"protein near-pair flagged: {[(r['symbol'], r['issues']) for r in prows if r['issues']]}")
 # a protein entry at the exact E. coli number of another entry with a DIFFERENT change is not
 # listed: on 20 residues such a pair is more likely two real neighbouring mutations
+# ... and it must not hide the same-change pair either: D87V sits exactly on D94N's E. coli
+# number (distance 0), D94N's own pair D89N is one residue away (distance 1)
 with open(P2 / "amrfinder" / "AMRProt-mutation.tsv", "a") as fh:
-    fh.write("Mycobacterium\tWP_900000004.1\t87\tgyrA_D87V\tgyrA_D87V\tQ\tQ\tGyrA\n")
+    fh.write("Mycobacterium\tWP_900000004.1\t87\tgyrA_D87V\tgyrA_D87V\tQ\tQ\tGyrA\n"
+             "Mycobacterium\tWP_900000004.1\t88\tgyrA_D88N\tgyrA_D88N\tQ\tQ\tGyrA\n")
 run(P2 / "out", amrfinder=P2 / "amrfinder")
 rev = json.loads((P2 / "out" / "info.json").read_text()).get("_duplicate_review", [])
-if [(x["entry"], x["near"]) for x in rev] != [("gyrA_D89N", "gyrA_D94N")]:
+if sorted((x["entry"], x["near"]) for x in rev) != [("gyrA_D88N", "gyrA_D94N"), ("gyrA_D89N", "gyrA_D94N")]:
     fail.append(f"protein near-pair not listed for review: {rev}")
 
 # --- reference already carries the alternative (the CARD ARO:3004836 / ARO:3004163 situation) --
