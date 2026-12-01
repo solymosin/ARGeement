@@ -197,6 +197,7 @@ if "possible_ecoli_numbered_entry_at_site_of:23S_T220A" not in drows.get("23S_T2
 # listed for review.
 mprot = list("M" + "".join(rng.choice(AA) for _ in range(6)) + prot)
 mprot[88] = "D"                                   # own residue 89
+mprot[86] = mprot[94] = "E"                       # own residues 87 and 95
 mprot = "".join(mprot)
 P2 = Path(tempfile.mkdtemp())
 (P2 / "amrfinder").mkdir()
@@ -215,14 +216,15 @@ if any(r["issues"] for r in prows):
     fail.append(f"protein near-pair flagged: {[(r['symbol'], r['issues']) for r in prows if r['issues']]}")
 # a protein entry at the exact E. coli number of another entry with a DIFFERENT change is not
 # listed: on 20 residues such a pair is more likely two real neighbouring mutations
-# ... and it must not hide the same-change pair either: D87V sits exactly on D94N's E. coli
-# number (distance 0), D94N's own pair D89N is one residue away (distance 1)
+# ... and a nearer entry with another change must not hide it: E87K sits exactly on D94N's
+# E. coli number (distance 0, different change), while its own same-change partner E95K is one
+# residue away (distance 1). E87K must still be listed, paired with E95K.
 with open(P2 / "amrfinder" / "AMRProt-mutation.tsv", "a") as fh:
-    fh.write("Mycobacterium\tWP_900000004.1\t87\tgyrA_D87V\tgyrA_D87V\tQ\tQ\tGyrA\n"
-             "Mycobacterium\tWP_900000004.1\t88\tgyrA_D88N\tgyrA_D88N\tQ\tQ\tGyrA\n")
+    fh.write("Mycobacterium\tWP_900000004.1\t87\tgyrA_E87K\tgyrA_E87K\tQ\tQ\tGyrA\n"
+             "Mycobacterium\tWP_900000004.1\t95\tgyrA_E95K\tgyrA_E95K\tQ\tQ\tGyrA\n")
 run(P2 / "out", amrfinder=P2 / "amrfinder")
 rev = json.loads((P2 / "out" / "info.json").read_text()).get("_duplicate_review", [])
-if sorted((x["entry"], x["near"]) for x in rev) != [("gyrA_D88N", "gyrA_D94N"), ("gyrA_D89N", "gyrA_D94N")]:
+if sorted((x["entry"], x["near"]) for x in rev) != [("gyrA_D89N", "gyrA_D94N"), ("gyrA_E87K", "gyrA_E95K")]:
     fail.append(f"protein near-pair not listed for review: {rev}")
 
 # --- reference already carries the alternative (the CARD ARO:3004836 / ARO:3004163 situation) --
