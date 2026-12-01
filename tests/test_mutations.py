@@ -213,6 +213,11 @@ run(P2 / "out", amrfinder=P2 / "amrfinder")
 prows = list(csv.DictReader(open(P2 / "out" / "mutations.tsv", newline=""), delimiter="\t"))
 if any(r["issues"] for r in prows):
     fail.append(f"protein near-pair flagged: {[(r['symbol'], r['issues']) for r in prows if r['issues']]}")
+# a protein entry at the exact E. coli number of another entry with a DIFFERENT change is not
+# listed: on 20 residues such a pair is more likely two real neighbouring mutations
+with open(P2 / "amrfinder" / "AMRProt-mutation.tsv", "a") as fh:
+    fh.write("Mycobacterium\tWP_900000004.1\t87\tgyrA_D87V\tgyrA_D87V\tQ\tQ\tGyrA\n")
+run(P2 / "out", amrfinder=P2 / "amrfinder")
 rev = json.loads((P2 / "out" / "info.json").read_text()).get("_duplicate_review", [])
 if [(x["entry"], x["near"]) for x in rev] != [("gyrA_D89N", "gyrA_D94N")]:
     fail.append(f"protein near-pair not listed for review: {rev}")

@@ -395,7 +395,7 @@ different residues, not lifted); `unresolved`. Issue types: `stored_reverse_comp
 `strand_label_contradicts_sequence`, `alt_in_ref` (the reference already carries the alternative),
 `ambiguous_numbering`, `possible_ecoli_numbered_duplicate_of` (the `related_meid` entry lists the
 same change at the native position), `possible_ecoli_numbered_entry_at_site_of` (E. coli-numbered
-too, but its change is not listed natively) and `review_near_ecoli_number`
+too, but its change is not listed natively) and `review_near_ecoli_number` (only pairs with the same change)
 (`related_meid`: the other entry), `cds_leader`, `file_starts_before_start_codon` (informational),
 `file_holds_other_gene`. An issue reports what the sequences show; whether it is a curation error is
 for the curators to decide. `mut_species_aliases.yaml`: how database labels were mapped to species
