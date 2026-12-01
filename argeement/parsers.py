@@ -254,6 +254,7 @@ def parse_amrfinder(raw_dir, types=("AMR",),
     if prot is None:
         raise FileNotFoundError("AMRFinderPlus: AMRProt.fa not found")
     records, not_in_catalog, filtered, seen = [], 0, 0, set()
+    missing = []
     for r in SeqIO.parse(prot, "fasta"):
         # mutation references (e.g. WP_...:90:cirA_S90YfsTer15ins2|...|mutation|...):
         # mostly mutant proteins that would only add noise to the sequence comparison
@@ -263,6 +264,7 @@ def parse_amrfinder(raw_dir, types=("AMR",),
         acc = find_acc(r.description)
         if acc is None:
             not_in_catalog += 1
+            missing.append(r.description.split("|")[0][:60])
             continue
         # an entry is included if ANY of its catalogue rows passes the filters
         # (e.g. an acquired gene may have a mutation row besides its own row)
@@ -290,7 +292,8 @@ def parse_amrfinder(raw_dir, types=("AMR",),
             scope=("core" if any((x.get("scope") or "").strip() == "core" for x in by_acc[acc])
                    else (row.get("scope") or "").strip())))
     if not_in_catalog:
-        warn(f"AMRFinderPlus: {not_in_catalog} proteins not found in the catalogue, skipped")
+        warn(f"AMRFinderPlus: {not_in_catalog} proteins not found in the catalogue, skipped: "
+             + ", ".join(missing[:5]) + (" ..." if len(missing) > 5 else ""))
     print(f"AMRFinderPlus: {len(records)} entries, {filtered} filtered out by type/scope/mutation",
           file=sys.stderr)
     amr_mut, mut_sources = {}, []

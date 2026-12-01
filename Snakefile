@@ -162,9 +162,11 @@ rule parse:
         ver=f"{STD}/{{db}}.version"
     params:
         expect=lambda wc: opt(wc.db, "expect_version")
+    log: f"{WORK}/logs/parse_{{db}}.log"
     shell:
+        # messages and warnings go to the console and to the log
         "python -m argeement parse {wildcards.db} --raw {input} --out {output.tsv} "
-        "--config {CFG} --expect-version '{params.expect}'"
+        "--config {CFG} --expect-version '{params.expect}' 2> >(tee {log} >&2)"
 
 
 PF_ENABLED = bool((DB.get("pointfinder") or {}).get("enabled"))
