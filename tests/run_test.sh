@@ -9,8 +9,12 @@ python3 tests/make_test_data.py "$T/v1"
 python3 tests/make_test_data.py "$T/v2" --v2
 for v in v1 v2; do
     for db in card amrfinder resfinder disinfinder; do
-        python3 -m argeement parse $db --raw "$T/$v/$db" --out "$T/$v/std/$db.tsv"
+        python3 -m argeement parse $db --raw "$T/$v/$db" --out "$T/$v/std/$db.tsv" 2> "$T/$v/parse_$db.log" \
+            || { cat "$T/$v/parse_$db.log" >&2; exit 1; }
+        cat "$T/$v/parse_$db.log" >&2
     done
+    # the deliberate negative control (a protein without a catalogue row) is skipped and named
+    grep -q "not found in the catalogue, skipped: WP_123456789.1" "$T/$v/parse_amrfinder.log"
     python3 -m argeement inventory pointfinder --raw "$T/$v/pointfinder" --out "$T/$v/pf.json"
     python3 -m argeement build --std "$T/$v"/std/*.tsv --out "$T/$v/release" --threads 2 \
         --extra-inventory pointfinder="$T/$v/pf.json"

@@ -264,7 +264,10 @@ def parse_amrfinder(raw_dir, types=("AMR",),
         acc = find_acc(r.description)
         if acc is None:
             not_in_catalog += 1
-            missing.append(r.description.split("|")[0][:60])
+            # name the first accession-like field (real headers: the first field; the synthetic
+            # test header starts with a placeholder), else the first field
+            parts = r.description.split("|")
+            missing.append(next((t for t in parts if PROT_ACC.match(t)), parts[0])[:60])
             continue
         # an entry is included if ANY of its catalogue rows passes the filters
         # (e.g. an acquired gene may have a mutation row besides its own row)
