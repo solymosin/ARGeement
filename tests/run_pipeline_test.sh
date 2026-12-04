@@ -148,6 +148,7 @@ grep -q "Changes since the previous release" releases/pinned/latest/package/RELE
 # the release notes describe the point-mutation tables (counts from manifest export_tables)
 grep -q "^## Point mutations" releases/pinned/latest/package/RELEASE_NOTES.md
 grep -q "mut_changes.tsv" releases/pinned/latest/package/RELEASE_NOTES.md
+grep -q "at genus level and .* at species level" releases/pinned/latest/package/RELEASE_NOTES.md
 # the Zenodo metadata link the preprint and mention the point mutations (dry run, no token needed)
 python3 -m argeement zenodo --package releases/pinned/latest/package --dry-run 2>/dev/null \
     | grep -q '10.64898/2026.11.17.767227'

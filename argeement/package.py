@@ -128,12 +128,22 @@ def package(release, out=None, figures=None, no_diff=False):
     emf = rel / "export" / "manifest.json"
     eman = json.loads(emf.read_text()) if emf.exists() else man
     mut = (eman.get("mutations") or {}).get("export_tables") or {}
+    lv, l3 = {}, {}
+    ex = rel / "export"
+    if mut and (ex / "mut_changes.tsv").exists():
+        mc = pd.read_csv(ex / "mut_changes.tsv", sep="\t", dtype=str, keep_default_na=False)
+        ms = pd.read_csv(ex / "mut_sites.tsv", sep="\t", dtype=str, keep_default_na=False)
+        x = mc.merge(ms[["site_id", "level"]], on="site_id")
+        lv = x["level"].value_counts().to_dict()
+        l3 = x.loc[x["n_databases"] == "3", "level"].value_counts().to_dict()
     if mut:
         L += ["## Point mutations", "",
               f"Correspondence of the point-mutation entries of AMRFinderPlus, CARD and PointFinder: "
-              f"**{mut.get('mut_entries', 0)}** database entries, **{mut.get('mut_changes', 0)}** distinct "
-              f"mutations (lifted position and change, at genus and species level), "
-              f"**{mut.get('mut_issues', 0)}** findings about entries and references (`mut_issues.tsv`). "
+              f"**{mut.get('mut_entries', 0)}** database entries; distinct mutations (lifted position "
+              f"and change) **{lv.get('genus', 0)}** at genus level and **{lv.get('species', 0)}** at "
+              f"species level, of which **{l3.get('genus', 0)}** and **{l3.get('species', 0)}** are "
+              f"listed by all three databases; **{mut.get('mut_issues', 0)}** findings about entries "
+              f"and references (`mut_issues.tsv`). "
               "Keys and correspondences only, no database content (no symbols, positions, bases or "
               "sequences).", ""]
     mut_files = ("; point mutations: `mut_references.tsv`, `mut_sites.tsv`, `mut_changes.tsv`, "
