@@ -94,6 +94,10 @@ class _Macros(dict):
 FIG_SCALE = 1.3
 
 
+NAME_OF = {"amrfinder": "AMRFinderPlus", "card": "CARD", "resfinder": "ResFinder",
+           "disinfinder": "DisinFinder", "pointfinder": "PointFinder"}
+
+
 def _display_width(path):
     """Display width (CSS px) of a figure from its physical size; None if it cannot be read."""
     import re
@@ -199,6 +203,19 @@ def collect(rel):
     if d.exists():
         dd = pd.read_csv(d, sep="\t", dtype=str, keep_default_na=False)
         S["diff"] = {k: int(v) for k, v in dd["change"].value_counts().items()}
+    # point-mutation correspondence, from the exported (public) tables only
+    ex = rel / "export"
+    if (ex / "mut_changes.tsv").exists() and (ex / "mut_sites.tsv").exists():
+        rd = lambda n: pd.read_csv(ex / f"{n}.tsv", sep="\t", dtype=str, keep_default_na=False)
+        mc, ms, me, mi = rd("mut_changes"), rd("mut_sites"), rd("mut_entries"), rd("mut_issues")
+        db = rd("databases").set_index("db_id")["db"].to_dict()
+        lvl = mc.merge(ms[["site_id", "level"]], on="site_id")
+        S["mutations"] = dict(
+            entries={db.get(k, k): int(v) for k, v in me["db_id"].value_counts().items()},
+            changes={L: int((lvl["level"] == L).sum()) for L in ("genus", "species")},
+            in_three={L: int(((lvl["level"] == L) & (lvl["n_databases"] == "3")).sum())
+                      for L in ("genus", "species")},
+            issues={k: int(v) for k, v in mi["type"].value_counts().items()})
     return S
 
 
@@ -303,6 +320,30 @@ def render(S, cfg, figs):
                  f"{100 * o['truth_found']:.1f}% of cases, relation type correct in "
                  f"{100 * o['relation_ok']:.1f}%, number of differences correct in "
                  f"{100 * o['ndiff_ok']:.1f}%.</p>")
+    # point mutations
+    mu = S.get("mutations")
+    if mu:
+        P.append("<h2>Point mutations</h2>")
+        P.append("<p>The point-mutation entries of AMRFinderPlus, CARD and PointFinder are checked on "
+                 "their own reference sequences and carried over by alignment onto one anchor reference "
+                 "per gene, within each genus and within each species. Entries that land on the same "
+                 "position with the same change describe the same mutation. The export holds keys and "
+                 "correspondences only (<code>mut_*</code> tables), no database content.</p>")
+        P.append('<div class="tw">' + _table(
+            ["", "Genus level", "Species level"],
+            [["Distinct mutations", _fmt(mu["changes"]["genus"]), _fmt(mu["changes"]["species"])],
+             ["in all three databases", _fmt(mu["in_three"]["genus"]), _fmt(mu["in_three"]["species"])]])
+            + "</div>")
+        P.append("<p>Entries: " + ", ".join(f"{html.escape(NAME_OF.get(k, k))} {_fmt(v)}"
+                                            for k, v in sorted(mu["entries"].items())) + ".</p>")
+        if mu.get("issues"):
+            P.append("<p>Findings about entries and references (<code>mut_issues.tsv</code>), e.g. records "
+                     "stored on the other strand, strand labels contradicting the sequence, references that "
+                     "already carry the listed alternative, E. coli-numbered entries on other references:</p>")
+            P.append('<div class="tw">' + _table(["Type", "Count"],
+                                                 [[k.replace("_", " "), _fmt(n)]
+                                                  for k, n in sorted(mu["issues"].items(), key=lambda kv: -kv[1])])
+                     + "</div>")
     # changes
     if S.get("diff"):
         P.append("<h2>Changes since the previous release</h2>")

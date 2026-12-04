@@ -124,10 +124,25 @@ def package(release, out=None, figures=None, no_diff=False):
     else:
         L += ["## Changes", "", "First published release of this profile.", ""]
 
+    # the exported row counts are written to the export's manifest, not to the release's
+    emf = rel / "export" / "manifest.json"
+    eman = json.loads(emf.read_text()) if emf.exists() else man
+    mut = (eman.get("mutations") or {}).get("export_tables") or {}
+    if mut:
+        L += ["## Point mutations", "",
+              f"Correspondence of the point-mutation entries of AMRFinderPlus, CARD and PointFinder: "
+              f"**{mut.get('mut_entries', 0)}** database entries, **{mut.get('mut_changes', 0)}** distinct "
+              f"mutations (lifted position and change, at genus and species level), "
+              f"**{mut.get('mut_issues', 0)}** findings about entries and references (`mut_issues.tsv`). "
+              "Keys and correspondences only, no database content (no symbols, positions, bases or "
+              "sequences).", ""]
+    mut_files = ("; point mutations: `mut_references.tsv`, `mut_sites.tsv`, `mut_changes.tsv`, "
+                 "`mut_entries.tsv`, `mut_entry_changes.tsv`, `mut_issues.tsv`, "
+                 "`mut_species_aliases.yaml`" if mut else "")
     L += ["## Files", "",
           f"`{archive.name}` contains the tables of a relational layout linked by integer keys "
           "(`databases.tsv`, `relation_types.tsv`, `families.tsv`, `proteins.tsv`, `entries.tsv`, "
-          "`relations.tsv`) with their definitions (`schema.sql`), `manifest.json`, "
+          f"`relations.tsv`{mut_files}) with their definitions (`schema.sql`), `manifest.json`, "
           "`DATABASES.md` (content of the databases), `README.md` (schema, linking to the source "
           "databases, example code), `LICENSE.md` and `SHA256SUMS`.", "",
           "Licence of the data: CC-BY 4.0. The source databases have their own terms (commercial "

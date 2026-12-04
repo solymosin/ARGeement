@@ -145,7 +145,17 @@ sleep 1
 THREADS=2 FORCE=1 ./update.sh "$T/pinned.yaml" > "$T/log4b" 2>&1 || { cat "$T/log4b"; exit 1; }
 python3 -m argeement package --release releases/pinned/latest > /dev/null 2>&1
 grep -q "Changes since the previous release" releases/pinned/latest/package/RELEASE_NOTES.md
+# the release notes describe the point-mutation tables (counts from manifest export_tables)
+grep -q "^## Point mutations" releases/pinned/latest/package/RELEASE_NOTES.md
+grep -q "mut_changes.tsv" releases/pinned/latest/package/RELEASE_NOTES.md
+# the Zenodo metadata link the preprint and mention the point mutations (dry run, no token needed)
+python3 -m argeement zenodo --package releases/pinned/latest/package --dry-run 2>/dev/null \
+    | grep -q '10.64898/2026.11.17.767227'
 ls releases/pinned/latest/package/argeement-pinned-*.tar.gz > /dev/null
+# the summary page has the point-mutation section, built from the exported tables only
+python3 -m argeement site --release releases/pinned/latest --out "$T/site" --config site.yaml > /dev/null 2>&1
+grep -q "<h2>Point mutations</h2>" "$T/site/index.html"
+grep -q '"mutations"' "$T/site/summary.json"
 
 echo "== 5. lookup: prints the versions of the release"
 python3 -m argeement lookup --release releases/pinned/latest --from resfinder --to card \
