@@ -1,0 +1,150 @@
+{
+  "release": "2026-12-04_075501",
+  "created": "2026-12-04T08:29:46+00:00",
+  "profile": "current",
+  "argeement_version": "0.2.0",
+  "mmseqs_version": "18.8cc5c",
+  "database_versions": {
+    "card": "4.0.2",
+    "amrfinder": "2026-10-29.1",
+    "resfinder": "2.7.0 (git eb6c21a)",
+    "disinfinder": "2.0.1 (git 09fc831)",
+    "pointfinder": "4.2.0 (git 3bd7d5e)"
+  },
+  "params": {
+    "near_identical_pident": 98.0,
+    "near_identical_cov": 0.95,
+    "same_family_pident": 90.0,
+    "same_family_cov": 0.8,
+    "search_min_seq_id": 0.5,
+    "search_min_cov": 0.5,
+    "search_sensitivity": 7.5,
+    "search_max_seqs": 20000,
+    "top_k_weak": 3
+  },
+  "databases": [
+    {
+      "db": "amrfinder",
+      "source_entries": 8633,
+      "protein_level_entries": 8633,
+      "unique_proteins": 8633
+    },
+    {
+      "db": "card",
+      "source_entries": 6059,
+      "protein_level_entries": 6059,
+      "unique_proteins": 6059
+    },
+    {
+      "db": "resfinder",
+      "source_entries": 3212,
+      "protein_level_entries": 3249,
+      "unique_proteins": 3162
+    },
+    {
+      "db": "disinfinder",
+      "source_entries": 16,
+      "protein_level_entries": 18,
+      "unique_proteins": 17
+    }
+  ],
+  "totals": {
+    "source_entries": 17920,
+    "protein_level_entries": 17959,
+    "unique_proteins": 9337,
+    "mappings": 2084605
+  },
+  "overlap": [
+    {
+      "db": "amrfinder",
+      "n": 8633,
+      "card": 0.8878721186146183,
+      "resfinder": 0.7760917409938608,
+      "disinfinder": 0.006139233175026063
+    },
+    {
+      "db": "card",
+      "n": 6059,
+      "amrfinder": 0.9608846344281234,
+      "resfinder": 0.7925400231061231,
+      "disinfinder": 0.0009902624195411785
+    },
+    {
+      "db": "resfinder",
+      "n": 3249,
+      "amrfinder": 0.9652200677131425,
+      "card": 0.8999692212988611,
+      "disinfinder": 0.0006155740227762388
+    },
+    {
+      "db": "disinfinder",
+      "n": 18,
+      "amrfinder": 0.6111111111111112,
+      "card": 0.3888888888888889,
+      "resfinder": 0.1111111111111111
+    }
+  ],
+  "relations": {
+    "near_identical": 1671070,
+    "same_family": 318443,
+    "length_variant": 36708,
+    "homolog": 36282,
+    "identical_protein": 22102
+  },
+  "name_concordance": {
+    "formatting": 6526,
+    "exact": 3111,
+    "case": 784,
+    "different_name": 381,
+    "allele_number_differs": 66,
+    "variant_suffix": 34,
+    "ncbi_synonym": 32,
+    "species_prefix": 20
+  },
+  "ncbi_validation": {
+    "ncbi_families": 1355,
+    "ncbi_families_split": 130,
+    "clusters": 1477,
+    "clusters_merged": 83
+  },
+  "validation": {
+    "release": "2026-12-04_075501",
+    "n_proteins": 500,
+    "n_cases": 5000,
+    "seed": 1,
+    "overall": {
+      "truth_found": 0.9956,
+      "truth_unique": 0.9904,
+      "relation_ok": 0.9954,
+      "ndiff_ok": 0.9894
+    }
+  },
+  "diff": {},
+  "mutations": {
+    "entries": {
+      "card": 3277,
+      "pointfinder": 1795,
+      "amrfinder": 1637
+    },
+    "changes": {
+      "genus": 4962,
+      "species": 5050
+    },
+    "in_three": {
+      "genus": 112,
+      "species": 112
+    },
+    "issues": {
+      "alt_in_ref": 43,
+      "ambiguous_numbering": 13,
+      "stored_reverse_complement": 9,
+      "review_near_ecoli_number": 7,
+      "strand_label_contradicts_sequence": 6,
+      "possible_ecoli_numbered_duplicate_of": 5,
+      "file_starts_before_start_codon": 4,
+      "file_holds_other_gene": 2,
+      "possible_ecoli_numbered_entry_at_site_of": 2,
+      "cds_leader": 1
+    }
+  }
+}
