@@ -20,7 +20,10 @@ description: >
   clusters and harmonised drug classes, built with the pinned profile
   <code>amrfinder-2026-08-07</code> for samples analysed with AMRFinderPlus database 2026-08-07.1;
   the other databases are pinned to the versions listed below. It is the reference release of the
-  version comparison in the ARGeement article. The releases of the default profile, built from the
+  version comparison in the ARGeement article. Since version 0.2.0 of the software, each release also
+  maps the point-mutation entries of AMRFinderPlus, CARD and PointFinder to each other by lifted
+  position (keys and correspondences only, no database content), with the issues found in the
+  reference sequences and their numbering. The releases of the default profile, built from the
   latest database versions, are in a separate record (concept DOI
   <a href="https://doi.org/10.5281/zenodo.24278768">10.5281/zenodo.24278768</a>).</p>
 
@@ -36,3 +39,7 @@ related_identifiers:
   - identifier: "10.5281/zenodo.24278768"
     relation: isVariantFormOf
     resource_type: dataset
+  - identifier: "10.64898/2026.11.17.767227"
+    relation: isDescribedBy
+    resource_type: publication-preprint
+    scheme: doi
